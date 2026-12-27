@@ -20,6 +20,9 @@
  *                                  (default: first X-Forwarded-For entry)
  *   DOCKLETS_ACCESS_MAX_FAILS      failed attempts per client per 10 minutes (default: 10)
  *   DOCKLETS_ACCESS_MAX_VERIFIES   concurrent password checks      (default: 2)
+ *   DOCKLETS_SEARCH                which public slugs search engines may index: all | listed
+ *                                  (default: all). With "listed", only a slug holding an
+ *                                  empty .searchable file. Private slugs never are.
  *   DOCKLETS_ACCESS_MULTI_ROOT     "1": one folder per tenant under the root (a cell); the
  *                                  tenant comes from X-Docklets-Tenant, which the gateway
  *                                  sets from the host, and each tenant keeps its own
@@ -41,8 +44,9 @@ import path from 'node:path';
 import {
   parsePolicy, decide, mintCookie, cookieName, safeReturn, loginLocation, secureFor,
   importAccessKey, newLinkToken, newLinkId, generatePassword, linkPath, sha256b64url,
+  indexable,
 } from './access-core.mjs';
-import { scryptHash, scryptVerifyAsync } from './sync-common.mjs';
+import { scryptHash, scryptVerifyAsync, SEARCH_MARK } from './sync-common.mjs';
 
 const ROOT = path.resolve(process.env.DOCKLETS_ROOT || process.cwd());
 const ADDR = process.env.DOCKLETS_ACCESS_ADDR || '127.0.0.1';
@@ -58,6 +62,7 @@ const FAIL_WINDOW_MS = 10 * 60_000;
 const MAX_BODY = 4096;
 const ACCESS_FILE = 'access.json';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
+const SEARCH = process.env.DOCKLETS_SEARCH === 'listed' ? 'listed' : 'all';
 const TOKEN_RE = /^dkl_[A-Za-z0-9_-]{43}$/;
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -201,6 +206,17 @@ async function setCookieFor(req, space, slug, cred, policy) {
   return `${cookieName(slug)}=${value}; Path=/${slug}; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
+// X-Docklets-Index: no tells the gateway to keep a response out of search
+// engines (it answers X-Robots-Tag: noindex). The marker is read on every
+// request, so listing or unlisting a slug needs no restart.
+function noIndex(space, slug, isPrivate) {
+  let marked = false;
+  if (!isPrivate && SEARCH === 'listed' && SLUG_RE.test(slug)) {
+    try { marked = fs.statSync(path.join(space.root, slug, SEARCH_MARK)).isFile(); } catch {}
+  }
+  return indexable({ mode: SEARCH, private: isPrivate, marked }) ? {} : { 'X-Docklets-Index': 'no' };
+}
+
 // The gateway asks about every request under a top-level name, so the
 // decision never depends on what the gateway itself can see or read.
 async function check(req, res, u) {
@@ -209,7 +225,7 @@ async function check(req, res, u) {
   const slug = u.searchParams.get('slug') || '';
   if (!slug || slug.includes('/') || slug === '.' || slug === '..') return send(res, 403, 'forbidden');
   const st = loadPolicy(space, slug);
-  if (st.public) return send(res, 200);
+  if (st.public) return send(res, 200, '', noIndex(space, slug, false));
   // On a case-insensitive disk /CASEY/ finds casey's policy: a case variant
   // of a slug is simply not found.
   if (!SLUG_RE.test(slug) && SLUG_RE.test(slug.toLowerCase())) return send(res, 404, 'not found\n');
@@ -224,9 +240,11 @@ async function check(req, res, u) {
     cookieHeader: req.headers.cookie, authorization: req.headers.authorization });
   // The gateway copies X-Docklets-Access onto the request and marks the
   // response Cache-Control: private when it says so.
-  if (d.action === 'allow') return send(res, 200, '', { 'X-Docklets-Access': 'private' });
-  if (d.action === 'login') return redirect(res, loginLocation(slug, req.headers['x-forwarded-uri']));
-  return send(res, 401, 'this docklet is private\n', { 'WWW-Authenticate': 'Bearer realm="docklets"' });
+  // A refusal goes to the visitor as it is, so it carries the search engine
+  // instruction itself; an allowed request gets it from the gateway.
+  if (d.action === 'allow') return send(res, 200, '', { 'X-Docklets-Access': 'private', ...noIndex(space, slug, true) });
+  if (d.action === 'login') return redirect(res, loginLocation(slug, req.headers['x-forwarded-uri']), { 'X-Robots-Tag': 'noindex' });
+  return send(res, 401, 'this docklet is private\n', { 'WWW-Authenticate': 'Bearer realm="docklets"', 'X-Robots-Tag': 'noindex' });
 }
 
 async function unlockOrRedeem(req, res, kind) {

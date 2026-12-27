@@ -70,6 +70,29 @@ test('each tenant answers from its own folder', async () => {
   assert.equal((await check('charlie', 'draft')).status, 200, 'a tenant with no folder has nothing private');
 });
 
+test('a search marker counts only in its own tenant\'s folder', async () => {
+  const listed = spawn(process.execPath, [ACCESS], {
+    env: { ...process.env, DOCKLETS_ROOT: root, DOCKLETS_ACCESS_MULTI_ROOT: '1', DOCKLETS_ACCESS_PORT: '0', DOCKLETS_SEARCH: 'listed' },
+  });
+  try {
+    const url = await new Promise((resolve, reject) => {
+      let out = '';
+      listed.stdout.on('data', (d) => { out += d; const m = out.match(/access listening on (http:\/\/[^\s]+)/); if (m) resolve(m[1]); });
+      listed.on('exit', (c) => reject(new Error(`access exited ${c}: ${out}`)));
+      setTimeout(() => reject(new Error(`no listen line: ${out}`)), 5000);
+    });
+    slug('alpha', 'open');
+    fs.writeFileSync(path.join(root, 'bravo', 'open', '.searchable'), '');
+    const ask = (tenant) => fetch(`${url}/check?slug=open`, { redirect: 'manual', headers: { 'x-forwarded-uri': '/open/', accept: 'text/html', 'x-docklets-tenant': tenant } });
+    assert.equal((await ask('bravo')).headers.get('x-docklets-index'), null);
+    assert.equal((await ask('alpha')).headers.get('x-docklets-index'), 'no');
+  } finally {
+    listed.kill();
+    fs.rmSync(path.join(root, 'bravo', 'open', '.searchable'), { force: true });
+    fs.rmSync(path.join(root, 'alpha', 'open'), { recursive: true, force: true });
+  }
+});
+
 test('a missing or malformed tenant fails closed', async () => {
   assert.equal((await check('alpha', 'draft', { noTenant: true })).status, 403);
   for (const t of ['../alpha', 'Alpha', 'a/b', '.gateway', 'x'.repeat(50)]) {

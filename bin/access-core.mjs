@@ -105,6 +105,16 @@ export function importAccessKey(bytes) {
   return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
+/**
+ * Whether a docklet may be offered to search engines. A private one never
+ * is. A public one always is in mode "all" (the default); in mode "listed"
+ * only while it carries the search marker.
+ */
+export function indexable({ mode, private: isPrivate, marked }) {
+  if (isPrivate) return false;
+  return mode === 'listed' ? Boolean(marked) : true;
+}
+
 /** The stored secret a credential is bound to, or null when it no longer opens anything. */
 function credential(policy, cred, now) {
   if (cred === 'pw') return policy.password ? { secret: policy.password, exp: null, keep: false } : null;

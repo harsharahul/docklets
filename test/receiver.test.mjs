@@ -120,6 +120,36 @@ async function fullSync(files, extra = {}) {
   return { ...(await fin.json()), start: startBody };
 }
 
+test('a session lists a slug in search engines, later sessions keep it, and only unlisting removes it', async () => {
+  const mark = path.join(root, 'shown', '.searchable');
+  const manifest = async () => (await (await api('GET', '/sync/manifest')).json());
+  await fullSync([{ path: 'shown/index.html', data: 'v1' }, { path: 'plain/index.html', data: 'p' }], { listed: ['shown', 'nothere'] });
+  assert.equal(fs.readFileSync(mark, 'utf8'), '');
+  assert.ok(!fs.existsSync(path.join(root, 'nothere')), 'a slug with no files was created for its marker');
+  assert.deepEqual((await manifest()).listed, ['shown']);
+  assert.ok(!(await manifest()).files.some((f) => f.path.includes('.searchable')));
+  // A sync that says nothing about it, with new content, keeps it.
+  const again = await fullSync([{ path: 'shown/index.html', data: 'v2' }, { path: 'plain/index.html', data: 'p' }]);
+  assert.ok(!again.start.extraneous.some((p) => p.includes('.searchable')));
+  assert.ok(fs.existsSync(mark));
+  await fullSync([{ path: 'shown/index.html', data: 'v2' }, { path: 'plain/index.html', data: 'p' }], { unlisted: ['shown'] });
+  assert.ok(!fs.existsSync(mark));
+  assert.deepEqual((await manifest()).listed, []);
+});
+
+test('removing a whole slug removes its search marker and its folder', async () => {
+  await fullSync([{ path: 'shown/index.html', data: 'v1' }, { path: 'plain/index.html', data: 'p' }], { listed: ['shown'] });
+  assert.ok(fs.existsSync(path.join(root, 'shown', '.searchable')));
+  await fullSync([{ path: 'plain/index.html', data: 'p' }]);
+  assert.ok(!fs.existsSync(path.join(root, 'shown')), 'an emptied slug kept its folder for the marker');
+});
+
+test('listed and unlisted take slugs only', async () => {
+  for (const extra of [{ listed: 'shown' }, { listed: ['a/b'] }, { unlisted: ['../x'] }, { listed: ['.hidden'] }, { unlisted: [7] }]) {
+    assert.equal((await api('POST', '/sync/start', { body: { files: [], ...extra } })).status, 400, JSON.stringify(extra));
+  }
+});
+
 test('healthz advertises access support', async () => {
   const h = await (await fetch(base + '/healthz')).json();
   assert.ok(h.features.includes('access'));
@@ -253,7 +283,7 @@ test('manifest and file reads describe the live tree, never dot-entries or statu
   assert.deepEqual(await m.json(), { files: [
     { path: 'note.txt', size: 11, sha256: sha('hosted note') },
     { path: 'site/index.html', size: 11, sha256: sha('<h1>hi</h1>') },
-  ] });
+  ], listed: [] });
 
   const f = await api('GET', '/sync/file?path=note.txt');
   assert.equal(f.status, 200);

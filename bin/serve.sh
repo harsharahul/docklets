@@ -16,6 +16,9 @@
 #                      that only the gateway joins.
 #   DOCKLETS_DETACH    "1" runs the container detached and exits (for CI and
 #                      environments that reap a step's attached processes)
+#   DOCKLETS_SEARCH    "listed" keeps public slugs out of search engines unless
+#                      they hold an empty .searchable file (docs/access.md)
+#   DOCKLETS_ROOT_REDIRECT  where a request for / goes (default: /status/)
 #   DOCKLETS_WORKER_UPSTREAM  host:port of a worker host for slugs marked
 #                      runtime "worker" (default: nothing attached; such a
 #                      slug answers the not-answering page)
@@ -48,7 +51,7 @@ fi
 docker network create --internal "$ACCESS_NET" >/dev/null 2>&1 || true
 docker rm -f "$ACCESS" >/dev/null 2>&1 || true
 ACCESS_ENV=()
-for k in DOCKLETS_ACCESS_SECURE DOCKLETS_ACCESS_CLIENT_HEADER DOCKLETS_ACCESS_MAX_FAILS DOCKLETS_ACCESS_MAX_VERIFIES; do
+for k in DOCKLETS_ACCESS_SECURE DOCKLETS_ACCESS_CLIENT_HEADER DOCKLETS_ACCESS_MAX_FAILS DOCKLETS_ACCESS_MAX_VERIFIES DOCKLETS_SEARCH; do
   if [ -n "${!k:-}" ]; then ACCESS_ENV+=(-e "$k=${!k}"); fi
 done
 docker run -d --name "$ACCESS" \
@@ -74,6 +77,7 @@ GW_ARGS=(
   -v "$ROOT/.gateway/routes":/etc/caddy/routes:ro
   -e DOCKLETS_ACCESS_UPSTREAM="$ACCESS:9100"
   -e DOCKLETS_WORKER_UPSTREAM="${DOCKLETS_WORKER_UPSTREAM:-127.0.0.1:9200}"
+  -e DOCKLETS_ROOT_REDIRECT="${DOCKLETS_ROOT_REDIRECT:-/status/}"
   --read-only
   --tmpfs /tmp
   --tmpfs /data

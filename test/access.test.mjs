@@ -271,6 +271,55 @@ test('oversized or non-form unlock bodies are refused', async () => {
   assert.equal((await post('/.docklets/access/unlock', '{"slug":"big"}', { type: 'application/json' })).status, 415);
 });
 
+test('by default every public docklet may be indexed, and a private one never', async () => {
+  slug('idxopen');
+  const open = await check('idxopen');
+  assert.equal(open.status, 200);
+  assert.equal(open.headers.get('x-docklets-index'), null);
+  const { token, hash } = await newLinkToken();
+  slug('idxshut', { v: 1, links: [{ id: 'aaa222', hash }] });
+  fs.writeFileSync(path.join(root, 'idxshut', '.searchable'), '');
+  const allowed = await check('idxshut', { authorization: `Bearer ${token}` });
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get('x-docklets-index'), 'no');
+  const login = await check('idxshut');
+  assert.equal(login.status, 303);
+  assert.equal(login.headers.get('x-robots-tag'), 'noindex');
+  const denied = await check('idxshut', { accept: 'application/json' });
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get('x-robots-tag'), 'noindex');
+});
+
+test('in listed mode a public docklet stays out of search engines until it carries the marker', async () => {
+  const listed = await spawnAccess({ DOCKLETS_ROOT: root, DOCKLETS_ACCESS_KEY_FILE: keyFile, DOCKLETS_SEARCH: 'listed' });
+  try {
+    const ask = (s, headers = {}) => fetch(`${listed.url}/check?slug=${s}`, { redirect: 'manual', headers: { 'x-forwarded-uri': `/${s}/`, accept: 'text/html', ...headers } });
+    slug('lsthidden');
+    slug('lstshown');
+    fs.writeFileSync(path.join(root, 'lstshown', '.searchable'), '');
+    const hidden = await ask('lsthidden');
+    assert.equal(hidden.status, 200);
+    assert.equal(hidden.headers.get('x-docklets-index'), 'no');
+    const shown = await ask('lstshown');
+    assert.equal(shown.status, 200);
+    assert.equal(shown.headers.get('x-docklets-index'), null);
+    // Root files and folders that are not docklets are hidden too.
+    assert.equal((await ask('favicon.ico')).headers.get('x-docklets-index'), 'no');
+    // A private docklet is never listed, marker or not.
+    const { token, hash } = await newLinkToken();
+    slug('lstshut', { v: 1, links: [{ id: 'aaa333', hash }] });
+    fs.writeFileSync(path.join(root, 'lstshut', '.searchable'), '');
+    const allowed = await ask('lstshut', { authorization: `Bearer ${token}` });
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.headers.get('x-docklets-index'), 'no');
+    // The marker is read on every request: removing it hides the docklet again.
+    fs.rmSync(path.join(root, 'lstshown', '.searchable'));
+    assert.equal((await ask('lstshown')).headers.get('x-docklets-index'), 'no');
+  } finally {
+    listed.proc.kill();
+  }
+});
+
 test('the service creates its key once, readable only by its owner', () => {
   const st = fs.statSync(keyFile);
   assert.equal(st.mode & 0o777, 0o600);

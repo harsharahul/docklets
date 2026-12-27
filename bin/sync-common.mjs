@@ -26,6 +26,12 @@ export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 // worker host. A dot-entry, so it is never served and never synced.
 export const WORKER_MARK = '.worker';
 
+// The search marker: with DOCKLETS_SEARCH=listed, a public slug is offered to
+// search engines only while it carries an empty `.searchable` file. A
+// dot-entry like the worker marker, so it is never served and never part of
+// a sync manifest: a sync session lists or unlists a slug by name instead.
+export const SEARCH_MARK = '.searchable';
+
 /**
  * Reconcile the worker markers under root: every slug whose app.json (a
  * regular file, valid JSON, runtime "worker") gets the marker, every other

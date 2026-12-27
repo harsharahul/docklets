@@ -57,7 +57,7 @@ http://:8080 {
 
 		# A slug's access policy is never served, by the file server or by an
 		# app that serves its own folder.
-		@policy path_regexp ^/[^/]+/(access\.json|\.access\.json\..*)$
+		@policy path_regexp ^/[^/]+/(access\.json|\.access\.json\..*|\.searchable)$
 		error @policy 404
 
 		# Login page, password unlock, and secret-link redeem for private slugs.
@@ -78,17 +78,23 @@ http://:8080 {
 		@slugged path_regexp slug ^/([^/]+)
 		route @slugged {
 			request_header -X-Docklets-Access
+			request_header -X-Docklets-Index
 			forward_auth {$DOCKLETS_ACCESS_UPSTREAM:127.0.0.1:9100} {
 				uri /check?slug={re.slug.1}
 				header_up -Upgrade
 				header_up -Connection
 				header_up X-Docklets-Tenant {http.request.host.labels.2}
-				copy_headers X-Docklets-Access
+				copy_headers X-Docklets-Access X-Docklets-Index
 			}
 			# Private responses are never stored by a shared cache.
 			@private header X-Docklets-Access private
 			header @private >Cache-Control private
+			# A docklet the access service keeps out of search engines says so
+			# on every response, whatever the app or file behind it sends.
+			@noindex header X-Docklets-Index no
+			header @noindex >X-Robots-Tag noindex
 			request_header -X-Docklets-Access
+			request_header -X-Docklets-Index
 			# A secret-link bearer token is for the gateway, never the app.
 			@linkbearer header_regexp Authorization (?i)^bearer\s+dkl_
 			request_header @linkbearer -Authorization
@@ -127,7 +133,7 @@ http://:8080 {
 
 		# No `browse`: a directory without index.html 404s instead of listing files.
 		file_server {
-			hide .gateway .data .git .worker AGENTS.md CLAUDE.md admin-ui.html .staging-* Caddyfile *.plist *.sh *.mjs *.log .DS_Store app.json access.json .access.json.*
+			hide .gateway .data .git .worker .searchable AGENTS.md CLAUDE.md admin-ui.html .staging-* Caddyfile *.plist *.sh *.mjs *.log .DS_Store app.json access.json .access.json.*
 		}
 	}
 

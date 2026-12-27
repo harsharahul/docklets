@@ -148,6 +148,26 @@ kept drafts private: its access.json exists only on the server. Make it public f
 Pass `--public <slug>` to remove it. Removing the whole slug removes its
 `access.json` with it. A local `access.json` syncs like any other file.
 
+## Search engines
+
+By default the gateway says nothing to search engines about a public slug,
+so they may index it. Set `DOCKLETS_SEARCH=listed` on the access service to
+turn that around: every public slug is then served with
+`X-Robots-Tag: noindex`, except the ones you list by giving them an empty
+`.searchable` file:
+
+```bash
+touch <asset-root>/drafts/.searchable     # offer /drafts/ to search engines
+rm <asset-root>/drafts/.searchable        # and take it back
+```
+
+The file is read on every request, so there is no restart. It is never
+served (`/drafts/.searchable` answers 404) and never part of a sync
+manifest; a sync session lists or unlists a slug by name
+([sync.md](sync.md)). A private slug is never offered to search engines,
+in either mode and with or without the file: its pages, its login redirect
+and its refusals all carry `X-Robots-Tag: noindex`.
+
 ## Calling an app from a connector
 
 On a hosted name, the docklets.dev connector's `call_docklet` tool sends one
@@ -191,14 +211,15 @@ bodies and header values are never kept.
 | `DOCKLETS_ACCESS_CLIENT_HEADER` | first `X-Forwarded-For` entry | header that names the visitor for failure limits, for example `CF-Connecting-IP` behind a CDN |
 | `DOCKLETS_ACCESS_MAX_FAILS` | `10` | failed attempts per visitor per 10 minutes |
 | `DOCKLETS_ACCESS_MAX_VERIFIES` | `2` | password checks at once (each scrypt check uses about 16 MB) |
+| `DOCKLETS_SEARCH` | `all` | `listed` keeps public slugs out of search engines unless they hold an empty `.searchable` file (see Search engines) |
 | `DOCKLETS_ACCESS_UPSTREAM` | `127.0.0.1:9100` | where the gateway finds the access service |
 | `DOCKLETS_ACCESS` | `docklets-access` | the access container's name (`serve.sh`) |
 | `DOCKLETS_ACCESS_NETWORK` | `<network>-access` | the internal network it shares with the gateway (`serve.sh`) |
 | `DOCKLETS_ACCESS_MULTI_ROOT` | unset | `1`: one folder per tenant under the root (a cell). The gateway names the tenant from the host in `X-Docklets-Tenant`; each tenant keeps its own policies, cookie key (`<root>/<tenant>/.gateway/access-key`), and failure limits, and a request without a valid tenant is refused |
 
 `bin/serve.sh` passes the `DOCKLETS_ACCESS_SECURE`, `_CLIENT_HEADER`,
-`_MAX_FAILS`, and `_MAX_VERIFIES` values from its own environment to the
-access container. Only failed passwords count toward the failure limit; a
+`_MAX_FAILS`, and `_MAX_VERIFIES` values, and `DOCKLETS_SEARCH`, from its
+own environment to the access container. Only failed passwords count toward the failure limit; a
 link token is too long to guess, and counting failed redeems would only let
 someone sharing a visitor's address lock them out. Behind a proxy or CDN,
 every visitor arrives from the proxy's address, so set

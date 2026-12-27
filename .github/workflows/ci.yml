@@ -578,7 +578,7 @@ jobs:
           docker run -d --name dk-ci-cellstub --network dk-ci-cellnet node:20-alpine node -e '
             require("node:http").createServer((req, res) => { res.writeHead(200, {"content-type":"application/json"}); res.end(JSON.stringify({ url: req.url, tenant: req.headers["x-docklets-tenant"], slug: req.headers["x-docklets-slug"] })); }).listen(9200, "0.0.0.0");'
           docker run -d --name dk-ci-cell --network dk-ci-cellnet -p 127.0.0.1:19100:9000 -p 127.0.0.1:18096:8080 \
-            -e DOCKLETS_CELL=1 -e DOCKLETS_ROOT=/srv -e DOCKLETS_SYNC_HASH_DIR=/etc/docklets/hashes \
+            -e DOCKLETS_CELL=1 -e DOCKLETS_ROOT=/srv -e DOCKLETS_SYNC_HASH_DIR=/etc/docklets/hashes -e DOCKLETS_SEARCH=listed \
             -v "$C/srv":/srv -v "$C/hashes":/etc/docklets/hashes:ro dk-ci-hosted
           docker run -d --name dk-ci-cell-gw --network container:dk-ci-cell \
             -e 'DOCKLETS_CADDY_ROOT=/srv/{http.request.host.labels.2}' \
@@ -627,6 +627,16 @@ jobs:
           # each tenant has its own dashboard and status feed
           curl -s "${HA[@]}" $B/status/ | grep -q docklets || fail "no per-tenant dashboard"
           [ "$(curl -s "${HA[@]}" $B/.status.json | node -pe 'const j=JSON.parse(require("fs").readFileSync(0,"utf8")); j.static.join(",")+"|"+j.apps.map(a=>a.slug).join(",")')" = "hello|api" ] || fail "alpha's status feed is wrong"
+          # search listing: hidden unless marked, private never, the marker itself never served
+          robots() { curl -s -o /dev/null -D - "$@" | tr -d '\r' | grep -i '^x-robots-tag: noindex' | head -1; }
+          [ -n "$(robots "${HA[@]}" $B/hello/)" ] || fail "an unlisted docklet was offered to search engines"
+          docker exec dk-ci-cell sh -c 'touch /srv/bravo-site/open/.searchable /srv/bravo-site/draft/.searchable' || fail "could not place the search markers"
+          [ -z "$(robots "${HB[@]}" $B/open/)" ] || fail "a listed docklet was kept out of search engines"
+          [ -z "$(robots "${HB[@]}" -H 'X-Docklets-Index: no' $B/open/)" ] || fail "a client header hid a listed docklet"
+          [ -n "$(robots "${HB[@]}" -H "Authorization: Bearer $LB" $B/draft/)" ] || fail "a private docklet was offered to search engines"
+          [ -n "$(robots "${HB[@]}" -H 'Accept: text/html' $B/draft/)" ] || fail "a private docklet's login redirect was offered to search engines"
+          [ "$(code "${HB[@]}" $B/open/.searchable)" = 404 ] || fail "the search marker was served"
+          [ "$(code "${HA[@]}" $B/api/.searchable)" = 404 ] || fail "the search marker of a worker slug was served"
           # purge takes one tenant's folder, with that tenant's credential only
           [ "$(code -X POST -H 'X-Docklets-Tenant: alpha-site' -H "Authorization: Bearer $TB" $R/sync/purge)" = 401 ] || fail "purge accepted another tenant's token"
           [ "$(code -X POST -H 'X-Docklets-Tenant: alpha-site' -H "Authorization: Bearer $TA" $R/sync/purge)" = 200 ] || fail "purge refused the tenant's own token"

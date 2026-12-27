@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parsePolicy, sha256b64url, newLinkToken, newLinkId, generatePassword, importAccessKey,
   mintCookie, verifyCookie, decide, safeReturn, readCookie, cookieName, secureFor, linkPath,
-  COOKIE_MAX_AGE, KEEP_MAX_AGE,
+  COOKIE_MAX_AGE, KEEP_MAX_AGE, indexable,
 } from '../bin/access-core.mjs';
 
 const PW_HASH = 'scrypt$16384$c2FsdHNhbHRzYWx0c2FsdA$a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2U';
@@ -194,4 +194,17 @@ test('secureFor marks cookies Secure on public hosts and https, never on LAN or 
 
 test('linkPath puts the token in the fragment, never the path or query', () => {
   assert.equal(linkPath('draft', 'dkl_abc'), '/draft/#dkl_abc');
+});
+
+test('a docklet is listed in search engines only when it is public, and in listed mode only when marked', () => {
+  const cases = [
+    ['all', false, false, true], ['all', false, true, true],
+    ['listed', false, false, false], ['listed', false, true, true],
+    ['all', true, true, false], ['listed', true, true, false],
+  ];
+  for (const [mode, isPrivate, marked, want] of cases) {
+    assert.equal(indexable({ mode, private: isPrivate, marked }), want, JSON.stringify({ mode, isPrivate, marked }));
+  }
+  // An unknown mode reads as the default.
+  assert.equal(indexable({ mode: 'nonsense', private: false, marked: false }), true);
 });
