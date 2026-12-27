@@ -293,6 +293,23 @@ test('cli link creates a hashed link and prints a fragment link that redeems', a
   assert.match(cookieOf(red), /^dk_access_clilink=v1\./);
 });
 
+test('cli link --keep makes a link whose browser stays signed in for 400 days, and later edits keep it so', async () => {
+  slug('clikeep');
+  const r = cli(['link', 'clikeep', '--label', 'my phone', '--keep']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /stays signed in/);
+  const token = r.stdout.match(/\/clikeep\/#(dkl_[A-Za-z0-9_-]{43})/)?.[1];
+  const file = () => JSON.parse(fs.readFileSync(path.join(root, 'clikeep', 'access.json'), 'utf8'));
+  assert.equal(file().links[0].keep, true);
+  assert.equal(file().links[0].label, 'my phone');
+  const red = await post('/.docklets/access/redeem', { slug: 'clikeep', token, return: '/clikeep/' });
+  assert.match(red.headers.get('set-cookie'), /; Max-Age=34560000; /);
+  // A second, ordinary link is written beside it without losing the first one's setting.
+  assert.equal(cli(['link', 'clikeep']).status, 0);
+  assert.deepEqual(file().links.map((l) => l.keep ?? false), [true, false]);
+  assert.match(cli(['list']).stdout, /clikeep[^\n]*"my phone", kept/);
+});
+
 test('cli link prints a full URL when the public address is known', () => {
   slug('cliurl');
   const r = cli(['link', 'cliurl'], { env: { DOCKLETS_PUBLIC_URL: 'https://alice-blog.docklets.dev/' } });

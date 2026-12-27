@@ -6,7 +6,7 @@
  * here: they run only at unlock time, inside the access service.
  *
  * Policy file <slug>/access.json, version 1:
- *   { "v": 1, "password": "scrypt$...", "links": [{ "id", "hash", "label"?, "exp"? }] }
+ *   { "v": 1, "password": "scrypt$...", "links": [{ "id", "hash", "label"?, "exp"?, "keep"? }] }
  * The file's presence makes the slug private. Anything the parser does not
  * fully understand is an error, and callers fail closed on errors.
  *
@@ -20,6 +20,8 @@ const enc = new TextEncoder();
 
 export const LINK_PREFIX = 'dkl_';
 export const COOKIE_MAX_AGE = 7 * 24 * 3600;
+/** A link marked "keep": true keeps its browser signed in this long (browsers cap a cookie near 400 days). */
+export const KEEP_MAX_AGE = 400 * 24 * 3600;
 
 const LINK_ID_RE = /^[a-z0-9]{6,16}$/;
 const HASH_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -76,7 +78,7 @@ export function parsePolicy(text) {
         if (!Number.isFinite(exp)) return bad('bad link expiry');
       }
       ids.add(l.id);
-      links.push({ id: l.id, hash: l.hash, label: typeof l.label === 'string' ? l.label.slice(0, 80) : null, exp });
+      links.push({ id: l.id, hash: l.hash, label: typeof l.label === 'string' ? l.label.slice(0, 80) : null, exp, keep: l.keep === true });
     }
   }
   return { ok: true, policy: { password, links } };
@@ -105,10 +107,10 @@ export function importAccessKey(bytes) {
 
 /** The stored secret a credential is bound to, or null when it no longer opens anything. */
 function credential(policy, cred, now) {
-  if (cred === 'pw') return policy.password ? { secret: policy.password, exp: null } : null;
+  if (cred === 'pw') return policy.password ? { secret: policy.password, exp: null, keep: false } : null;
   const l = policy.links.find((x) => x.id === cred);
   if (!l || (l.exp !== null && l.exp <= now)) return null;
-  return { secret: l.hash, exp: l.exp };
+  return { secret: l.hash, exp: l.exp, keep: l.keep === true };
 }
 
 const macInput = (slug, cred, exp, secret) => enc.encode(`v1\n${slug}\n${cred}\n${exp}\n${secret}`);
@@ -116,7 +118,7 @@ const macInput = (slug, cred, exp, secret) => enc.encode(`v1\n${slug}\n${cred}\n
 export async function mintCookie(key, slug, cred, policy, now) {
   const c = credential(policy, cred, now);
   if (!c) return null;
-  const exp = Math.floor(Math.min(now + COOKIE_MAX_AGE, c.exp ?? Infinity));
+  const exp = Math.floor(Math.min(now + (c.keep ? KEEP_MAX_AGE : COOKIE_MAX_AGE), c.exp ?? Infinity));
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, macInput(slug, cred, exp, c.secret)));
   return `v1.${cred}.${exp}.${b64url(mac)}`;
 }
@@ -131,6 +133,8 @@ export async function verifyCookie(key, slug, value, policy, now) {
   if (exp <= now) return null;
   const c = credential(policy, cred, now);
   if (!c || (c.exp !== null && exp > c.exp)) return null;
+  // A long cookie is good only while its link is still a kept one.
+  if (!c.keep && exp - now > COOKIE_MAX_AGE) return null;
   try {
     const ok = await crypto.subtle.verify('HMAC', key, fromB64url(mac), macInput(slug, cred, exp, c.secret));
     return ok ? cred : null;

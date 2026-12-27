@@ -28,7 +28,7 @@
  *                                  refused.
  *
  * CLI (writes <root>/<slug>/access.json; secrets are printed once, stored hashed):
- *   node access.mjs link <slug> [--label TEXT] [--expires 30m|12h|7d]
+ *   node access.mjs link <slug> [--label TEXT] [--expires 30m|12h|7d] [--keep]
  *   node access.mjs password <slug> [--generate | --clear]   (password on stdin)
  *   node access.mjs revoke <slug> <link-id>
  *   node access.mjs public <slug>
@@ -404,6 +404,7 @@ function writePolicy(slug, policy) {
     id: l.id, hash: l.hash,
     ...(l.label ? { label: l.label } : {}),
     ...(l.exp !== null ? { exp: new Date(l.exp * 1000).toISOString() } : {}),
+    ...(l.keep ? { keep: true } : {}),
   }));
   const dir = slugDir(slug);
   const tmp = path.join(dir, `.${ACCESS_FILE}.${process.pid}.tmp`);
@@ -454,7 +455,7 @@ async function cli(cmd, args) {
       const st = loadPolicy(SINGLE, e.name);
       if (st.public) continue;
       if (st.error) { console.log(`${e.name.padEnd(24)} invalid (${st.error})`); continue; }
-      const ids = st.policy.links.map((l) => l.id + (l.label ? ` "${l.label}"` : '')).join(', ');
+      const ids = st.policy.links.map((l) => l.id + (l.label ? ` "${l.label}"` : '') + (l.keep ? ', kept' : '')).join(', ');
       console.log(`${e.name.padEnd(24)} private  password:${st.policy.password ? 'yes' : 'no'}  links:${st.policy.links.length}${ids ? `  (${ids})` : ''}`);
     }
     return;
@@ -464,13 +465,14 @@ async function cli(cmd, args) {
     const label = flag(args, '--label');
     const expires = flag(args, '--expires');
     const exp = expires ? nowSec() + parseDuration(expires) : null;
+    const keep = args.includes('--keep');
     const { token, hash } = await newLinkToken();
     let id;
     do { id = newLinkId(); } while (policy.links.some((l) => l.id === id));
-    policy.links.push({ id, hash, label: label ? label.slice(0, 80) : null, exp });
+    policy.links.push({ id, hash, label: label ? label.slice(0, 80) : null, exp, keep });
     writePolicy(slug, policy);
     const base = (process.env.DOCKLETS_PUBLIC_URL || '').replace(/\/+$/, '');
-    console.log(`private link for ${slug} (id ${id}${exp ? `, expires ${new Date(exp * 1000).toISOString()}` : ''}):`);
+    console.log(`private link for ${slug} (id ${id}${exp ? `, expires ${new Date(exp * 1000).toISOString()}` : ''}${keep ? ', its browser stays signed in for 400 days' : ''}):`);
     console.log(`  ${base}${linkPath(slug, token)}`);
     if (!base) console.log('  (prefix it with your gateway address, or set DOCKLETS_PUBLIC_URL)');
     console.log(`Shown once: anyone with this link can open the docklet. Revoke: access.mjs revoke ${slug} ${id}`);

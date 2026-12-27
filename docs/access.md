@@ -14,6 +14,7 @@ and prints each secret exactly once:
 cd <asset-root>
 node <repo>/bin/access.mjs link drafts                          # a secret link
 node <repo>/bin/access.mjs link drafts --label "for Acme" --expires 7d
+node <repo>/bin/access.mjs link drafts --label "my phone" --keep # that browser stays signed in
 node <repo>/bin/access.mjs password drafts                      # prompts; or pipe it on stdin
 node <repo>/bin/access.mjs password drafts --generate           # prints a generated one
 node <repo>/bin/access.mjs list                                 # every private slug
@@ -49,6 +50,13 @@ out that link's visitors, and changing the password logs out password
 visitors. There is no session store. The `Secure` flag is set for https
 and for public hostnames, and left off for loopback, IP literals, and LAN
 names served over plain http.
+
+**Staying signed in.** A link made with `--keep` (`"keep": true` in
+`access.json`) sets a cookie valid for 400 days instead of 7, so the one
+browser that opened it keeps the docklet open without the link. It suits a
+page you return to on your own device. Give such a link a label, and revoke
+it to sign that browser out; a link that is no longer kept stops honoring
+its long cookie. Passwords and other links stay at 7 days.
 
 **API clients.** A link token also works as a bearer token:
 `Authorization: Bearer dkl_<token>`. The gateway strips that header before

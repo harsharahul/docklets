@@ -8,6 +8,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A secret link can keep its browser signed in: `access.mjs link <slug>
+  --keep` (`"keep": true` on the link in `access.json`) sets a cookie valid
+  for 400 days instead of 7. Revoking the link signs that browser out.
+  `docs/access.md` describes it.
 - `env.NOTIFY` for worker docklets on hosted names: `send(topic, data)`
   posts a signed webhook to each URL the owner registered for the app, so
   an agent hears that something changed without polling. Deliveries carry

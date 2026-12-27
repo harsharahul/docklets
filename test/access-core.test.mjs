@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parsePolicy, sha256b64url, newLinkToken, newLinkId, generatePassword, importAccessKey,
   mintCookie, verifyCookie, decide, safeReturn, readCookie, cookieName, secureFor, linkPath,
+  COOKIE_MAX_AGE, KEEP_MAX_AGE,
 } from '../bin/access-core.mjs';
 
 const PW_HASH = 'scrypt$16384$c2FsdHNhbHRzYWx0c2FsdA$a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2U';
@@ -96,6 +97,47 @@ test('a link cookie never outlives the link', async () => {
   assert.equal(await verifyCookie(key, 'draft', c, pol, NOW + 3000), 'k7qm2x');
   assert.equal(await verifyCookie(key, 'draft', c, pol, NOW + 3601), null);
   assert.equal(await mintCookie(key, 'draft', 'k7qm2x', pol, NOW + 3601), null, 'expired link mints nothing');
+});
+
+const expOf = (cookie) => Number(cookie.split('.')[2]);
+
+test('a kept link keeps its browser signed in for 400 days; everything else stays at a week', async () => {
+  assert.equal(COOKIE_MAX_AGE, 604800);
+  assert.equal(KEEP_MAX_AGE, 34560000);
+  const kept = policy({ links: [{ ...LINK, keep: true }] });
+  assert.equal(kept.links[0].keep, true);
+  assert.equal(policy().links[0].keep, false);
+  const c = await mintCookie(key, 'draft', 'k7qm2x', kept, NOW);
+  assert.equal(expOf(c), NOW + 34560000);
+  assert.equal(await verifyCookie(key, 'draft', c, kept, NOW + 399 * 86400), 'k7qm2x');
+  assert.equal(await verifyCookie(key, 'draft', c, kept, NOW + 34560000), null);
+  assert.equal(expOf(await mintCookie(key, 'draft', 'k7qm2x', policy(), NOW)), NOW + 604800);
+  assert.equal(expOf(await mintCookie(key, 'draft', 'pw', kept, NOW)), NOW + 604800, 'a password kept its browser signed in');
+});
+
+test('a kept link still ends with the link: its expiry, or its removal', async () => {
+  const soon = policy({ links: [{ ...LINK, keep: true, exp: new Date((NOW + 3600) * 1000).toISOString() }] });
+  assert.equal(expOf(await mintCookie(key, 'draft', 'k7qm2x', soon, NOW)), NOW + 3600);
+  const kept = policy({ links: [{ ...LINK, keep: true }] });
+  const c = await mintCookie(key, 'draft', 'k7qm2x', kept, NOW);
+  assert.equal(await verifyCookie(key, 'draft', c, policy({ links: [] }), NOW + 60), null);
+});
+
+test('a link that is no longer kept stops honoring its long cookie', async () => {
+  const c = await mintCookie(key, 'draft', 'k7qm2x', policy({ links: [{ ...LINK, keep: true }] }), NOW);
+  assert.equal(await verifyCookie(key, 'draft', c, policy(), NOW + 60), null);
+  // An ordinary week-long cookie of the same link is untouched.
+  const week = await mintCookie(key, 'draft', 'k7qm2x', policy(), NOW);
+  assert.equal(await verifyCookie(key, 'draft', week, policy(), NOW + 60), 'k7qm2x');
+  assert.equal(await verifyCookie(key, 'draft', week, policy({ links: [{ ...LINK, keep: true }] }), NOW + 60), 'k7qm2x');
+});
+
+test('only the boolean true keeps a link', async () => {
+  for (const keep of ['yes', 'true', 1, null, {}]) {
+    const pol = policy({ links: [{ ...LINK, keep }] });
+    assert.equal(pol.links[0].keep, false, JSON.stringify(keep));
+    assert.equal(expOf(await mintCookie(key, 'draft', 'k7qm2x', pol, NOW)), NOW + 604800, JSON.stringify(keep));
+  }
 });
 
 test('decide allows a valid cookie and asks browsers to log in otherwise', async () => {
