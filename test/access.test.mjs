@@ -359,6 +359,25 @@ test('cli link --keep makes a link whose browser stays signed in for 400 days, a
   assert.match(cli(['list']).stdout, /clikeep[^\n]*"my phone", kept/);
 });
 
+test('the login page trades a kept link for its long cookie even when the browser already holds a short one', async () => {
+  const short = await newLinkToken();
+  slug('swap', { v: 1, links: [{ id: 'sho111', hash: short.hash }] });
+  const first = await post('/.docklets/access/redeem', { slug: 'swap', token: short.token, return: '/swap/' });
+  const cookie = cookieOf(first);
+  assert.match(first.headers.get('set-cookie'), /; Max-Age=604800; /);
+  assert.equal((await check('swap', { cookie })).status, 200, 'the short cookie should open the docklet');
+  // Signed in or not, the login page renders with its redeem form, which is what picks a link out of the address.
+  const page = await fetch(`${base}/.docklets/access/login?slug=swap&return=%2Fswap%2F`, { headers: { cookie }, redirect: 'manual' });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<form id="redeem" method="post" action="\/\.docklets\/access\/redeem"/);
+  const kept = cli(['link', 'swap', '--keep']).stdout.match(/#(dkl_[A-Za-z0-9_-]{43})/)[1];
+  const second = await fetch(base + '/.docklets/access/redeem', { method: 'POST', redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-test-client': client(), 'x-forwarded-host': '127.0.0.1:8080', cookie },
+    body: new URLSearchParams({ slug: 'swap', token: kept, return: '/swap/' }).toString() });
+  assert.equal(second.status, 303);
+  assert.match(second.headers.get('set-cookie'), /^dk_access_swap=v1\.[a-z0-9]{6}\.\d+\.[A-Za-z0-9_-]+; Path=\/swap; Max-Age=34560000; /);
+});
+
 test('cli link prints a full URL when the public address is known', () => {
   slug('cliurl');
   const r = cli(['link', 'cliurl'], { env: { DOCKLETS_PUBLIC_URL: 'https://alice-blog.docklets.dev/' } });
