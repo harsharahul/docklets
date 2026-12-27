@@ -38,6 +38,13 @@ other files in the manifest, the receiver keeps it and reports it as
 `kept`. Name the slug with `--public` to remove it; removing the whole slug
 removes it too.
 
+A slug's `.searchable` file (which offers it to search engines when the
+access service runs with `DOCKLETS_SEARCH=listed`, see
+[access.md](access.md)) is a dot-entry, so no sync lists, reads or deletes
+it. A session names the slugs to list or unlist instead (Protocol, below);
+a slug it does not name keeps its setting, and a slug that loses all its
+files loses the marker with them.
+
 ## Client
 
 ```sh
@@ -105,7 +112,9 @@ answers `{"ok":true,"features":["access"]}`; a writer checks `features`
 before relying on the `access.json` keep rule.
 
 1. `POST /sync/start` with `{"files":[{"path","size","sha256"}, ...]}`,
-   plus an optional `"public":[slugs]`. Answers
+   plus an optional `"public":[slugs]` and optional `"listed":[slugs]` and
+   `"unlisted":[slugs]`, which create or remove each slug's `.searchable`
+   file when the session finishes. Answers
    `{"session","need":[paths],"extraneous":[paths],"kept":[paths]}`: what
    to upload, what the mirror will delete, and which `<slug>/access.json`
    files it keeps although the manifest omits them. One session at a time;
@@ -122,7 +131,8 @@ before relying on the `access.json` keep rule.
    `{"ok",added,updated,deleted,bytes}`.
 4. `POST /sync/abort` with `{"session"}` discards the staging area and
    changes nothing.
-5. `GET /sync/manifest` answers `{"files":[{"path","size","sha256"}, ...]}`
+5. `GET /sync/manifest` answers
+   `{"files":[{"path","size","sha256"}, ...],"listed":[slugs]}`
    for the live tree, by the same rules as a client manifest (regular files
    only, sorted by path, dot-entries and the reserved folders excluded). A
    client that wants to change a few files fetches this, edits it, and

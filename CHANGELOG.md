@@ -8,6 +8,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Docklets can stay out of search engines. With `DOCKLETS_SEARCH=listed`
+  the gateway serves every public slug with `X-Robots-Tag: noindex` unless
+  the slug holds an empty `.searchable` file; private slugs are always
+  served that way. A sync session lists or unlists slugs by name, and
+  `GET /sync/manifest` reports the listed ones. The default (`all`) is
+  unchanged. `docs/access.md` and `docs/sync.md` describe it.
+- `DOCKLETS_ROOT_REDIRECT` sets where the gateway redirects a request for
+  `/` (default `/status/`). `docs/container.md` lists it with the other
+  gateway settings.
+- A secret link can keep its browser signed in: `access.mjs link <slug>
+  --keep` (`"keep": true` on the link in `access.json`) sets a cookie valid
+  for 400 days instead of 7. Revoking the link signs that browser out.
+  `docs/access.md` describes it.
 - `env.NOTIFY` for worker docklets on hosted names: `send(topic, data)`
   posts a signed webhook to each URL the owner registered for the app, so
   an agent hears that something changed without polling. Deliveries carry

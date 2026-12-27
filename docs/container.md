@@ -45,6 +45,8 @@ kubernetes, systemd) restart it.
 | `DOCKLETS_WORKER_UPSTREAM` | `127.0.0.1:9200` | host:port of a worker host for slugs with `"runtime": "worker"` (read by the gateway's Caddyfile); with nothing listening, such a slug answers the readable 502 page |
 | `DOCKLETS_CADDY_ROOT` | `/srv` | the gateway's document root; a cell's gateway sets `/srv/{http.request.host.labels.2}` (one folder per host) |
 | `DOCKLETS_HOST_GUARD` | `.*` | a regular expression the request's Host must match before the gateway answers anything; a cell's gateway sets the hosts it serves, for example `^[a-z0-9-]+\.docklets\.dev(:[0-9]+)?$`, so a deeper or foreign host never reaches a folder its labels happen to name |
+| `DOCKLETS_SEARCH` | `all` | `listed` keeps public slugs out of search engines unless they hold an empty `.searchable` file (see docs/access.md) |
+| `DOCKLETS_ROOT_REDIRECT` | `/status/` | where the gateway redirects a request for `/`; it may hold Caddy placeholders, for example `https://example.com/home/{http.request.host.labels.2}` |
 | `DOCKLETS_CELL` | unset | `1` runs the container as a cell (above) |
 
 ## Compose example

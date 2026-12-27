@@ -54,7 +54,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { RESERVED_TOP, validRelPath, hashFile, scryptHash, scryptVerifyAsync, markWorkers, writeStatusFeed } from './sync-common.mjs';
+import { RESERVED_TOP, validRelPath, hashFile, scryptHash, scryptVerifyAsync, markWorkers, writeStatusFeed, SEARCH_MARK } from './sync-common.mjs';
 
 if (process.argv[2] === '--hash') {
   const t = process.argv[3];
@@ -240,6 +240,39 @@ function keptLocks(gone, manifest, pub) {
   return kept;
 }
 
+/** The slugs that carry the search marker (see SEARCH_MARK). */
+function listedSlugs(root) {
+  const out = [];
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch {}
+  for (const e of entries) {
+    if (e.name.startsWith('.') || RESERVED_TOP.has(e.name) || !e.isDirectory()) continue;
+    try { if (fs.statSync(path.join(root, e.name, SEARCH_MARK)).isFile()) out.push(e.name); } catch {}
+  }
+  return out.sort();
+}
+
+/**
+ * A session names the slugs to list in search engines and the ones to
+ * unlist; a slug it does not name keeps its marker. A marker never outlives
+ * its slug: one with no files left loses it, so its folder can go.
+ */
+function applySearchMarks(ctx, s) {
+  const withFiles = new Set(liveFiles(ctx).filter((e) => e.path.includes('/')).map((e) => e.path.slice(0, e.path.indexOf('/'))));
+  // A name that is not a docklet folder (a root file, nothing at all) has no
+  // marker to remove or to carry, and must not disturb the finish.
+  const drop = (slug) => { try { fs.rmSync(path.join(ctx.root, slug, SEARCH_MARK), { force: true }); } catch {} };
+  for (const slug of s.unlisted) drop(slug);
+  for (const slug of s.listed) {
+    if (withFiles.has(slug) && !s.unlisted.has(slug)) fs.writeFileSync(path.join(ctx.root, slug, SEARCH_MARK), '');
+  }
+  for (const slug of listedSlugs(ctx.root)) {
+    if (!withFiles.has(slug)) drop(slug);
+  }
+}
+
+const slugList = (v) => Array.isArray(v) && v.every((s) => validRelPath(s) && !s.includes('/'));
+
 async function handleStart(ctx, body) {
   const files = body?.files;
   if (!Array.isArray(files) || files.length > MAX_FILES) return { code: 400, body: { error: 'bad manifest' } };
@@ -259,6 +292,9 @@ async function handleStart(ctx, body) {
   if (!Array.isArray(pub) || !pub.every((s) => validRelPath(s) && !s.includes('/'))) {
     return { code: 400, body: { error: 'public must be a list of slugs' } };
   }
+  const listed = body.listed ?? [];
+  const unlisted = body.unlisted ?? [];
+  if (!slugList(listed) || !slugList(unlisted)) return { code: 400, body: { error: 'listed and unlisted must be lists of slugs' } };
   if (freshSession(ctx)) return { code: 409, body: { error: 'sync already in progress' } };
 
   // Reserve the slot before the first await: hashing the files already on
@@ -286,6 +322,7 @@ async function handleStart(ctx, body) {
     const kept = keptLocks(gone, manifest, new Set(pub));
     const extraneous = gone.filter((p) => !kept.has(p)).sort();
     ctx.session = { id, files: manifest, need: new Set(need), received: new Set(), existed, pub: new Set(pub),
+      listed: new Set(listed), unlisted: new Set(unlisted),
       staging: path.join(ctx.root, `.staging-${id}`), createdAt: Date.now(), bytes: 0 };
     fs.mkdirSync(ctx.session.staging, { recursive: true });
     log(`${ctx.name ? ctx.name + ': ' : ''}sync start: ${files.length} files, ${need.length} to upload, ${extraneous.length} extraneous, ${kept.size} kept private`);
@@ -385,6 +422,7 @@ function handleFinish(ctx, body) {
     for (const p of gone) {
       if (!kept.has(p)) { fs.rmSync(path.join(ctx.root, p), { force: true }); deleted++; }
     }
+    applySearchMarks(ctx, s);
     pruneEmptyDirs(ctx.root);
     // Worker slugs carry their routing marker; a manifest that stopped
     // naming the worker runtime loses it in the same step. A cell has no
@@ -476,7 +514,7 @@ const server = http.createServer(async (req, res) => {
     if (a === 'unavailable') return sendJson(res, 503, { error: 'token hash unreadable, failing closed' });
     if (a !== 'ok') return sendJson(res, 401, { error: 'unauthorized' });
     prepare(ctx);
-    if (req.method === 'GET' && u.pathname === '/sync/manifest') return sendJson(res, 200, { files: await liveManifest(ctx) });
+    if (req.method === 'GET' && u.pathname === '/sync/manifest') return sendJson(res, 200, { files: await liveManifest(ctx), listed: listedSlugs(ctx.root) });
     if (req.method === 'GET' && u.pathname === '/sync/file') return handleRead(ctx, res, u);
     if (req.method === 'PUT' && u.pathname === '/sync/file') return handleUpload(ctx, req, res, u);
     if (CELL && req.method === 'POST' && u.pathname === '/sync/purge') return sendJson(res, 200, handlePurge(ctx));

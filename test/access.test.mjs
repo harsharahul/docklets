@@ -271,6 +271,55 @@ test('oversized or non-form unlock bodies are refused', async () => {
   assert.equal((await post('/.docklets/access/unlock', '{"slug":"big"}', { type: 'application/json' })).status, 415);
 });
 
+test('by default every public docklet may be indexed, and a private one never', async () => {
+  slug('idxopen');
+  const open = await check('idxopen');
+  assert.equal(open.status, 200);
+  assert.equal(open.headers.get('x-docklets-index'), null);
+  const { token, hash } = await newLinkToken();
+  slug('idxshut', { v: 1, links: [{ id: 'aaa222', hash }] });
+  fs.writeFileSync(path.join(root, 'idxshut', '.searchable'), '');
+  const allowed = await check('idxshut', { authorization: `Bearer ${token}` });
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get('x-docklets-index'), 'no');
+  const login = await check('idxshut');
+  assert.equal(login.status, 303);
+  assert.equal(login.headers.get('x-robots-tag'), 'noindex');
+  const denied = await check('idxshut', { accept: 'application/json' });
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get('x-robots-tag'), 'noindex');
+});
+
+test('in listed mode a public docklet stays out of search engines until it carries the marker', async () => {
+  const listed = await spawnAccess({ DOCKLETS_ROOT: root, DOCKLETS_ACCESS_KEY_FILE: keyFile, DOCKLETS_SEARCH: 'listed' });
+  try {
+    const ask = (s, headers = {}) => fetch(`${listed.url}/check?slug=${s}`, { redirect: 'manual', headers: { 'x-forwarded-uri': `/${s}/`, accept: 'text/html', ...headers } });
+    slug('lsthidden');
+    slug('lstshown');
+    fs.writeFileSync(path.join(root, 'lstshown', '.searchable'), '');
+    const hidden = await ask('lsthidden');
+    assert.equal(hidden.status, 200);
+    assert.equal(hidden.headers.get('x-docklets-index'), 'no');
+    const shown = await ask('lstshown');
+    assert.equal(shown.status, 200);
+    assert.equal(shown.headers.get('x-docklets-index'), null);
+    // Root files and folders that are not docklets are hidden too.
+    assert.equal((await ask('favicon.ico')).headers.get('x-docklets-index'), 'no');
+    // A private docklet is never listed, marker or not.
+    const { token, hash } = await newLinkToken();
+    slug('lstshut', { v: 1, links: [{ id: 'aaa333', hash }] });
+    fs.writeFileSync(path.join(root, 'lstshut', '.searchable'), '');
+    const allowed = await ask('lstshut', { authorization: `Bearer ${token}` });
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.headers.get('x-docklets-index'), 'no');
+    // The marker is read on every request: removing it hides the docklet again.
+    fs.rmSync(path.join(root, 'lstshown', '.searchable'));
+    assert.equal((await ask('lstshown')).headers.get('x-docklets-index'), 'no');
+  } finally {
+    listed.proc.kill();
+  }
+});
+
 test('the service creates its key once, readable only by its owner', () => {
   const st = fs.statSync(keyFile);
   assert.equal(st.mode & 0o777, 0o600);
@@ -291,6 +340,42 @@ test('cli link creates a hashed link and prints a fragment link that redeems', a
   assert.doesNotMatch(fs.readFileSync(path.join(root, 'clilink', 'access.json'), 'utf8'), new RegExp(token));
   const red = await post('/.docklets/access/redeem', { slug: 'clilink', token, return: '/clilink/' });
   assert.match(cookieOf(red), /^dk_access_clilink=v1\./);
+});
+
+test('cli link --keep makes a link whose browser stays signed in for 400 days, and later edits keep it so', async () => {
+  slug('clikeep');
+  const r = cli(['link', 'clikeep', '--label', 'my phone', '--keep']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /stays signed in/);
+  const token = r.stdout.match(/\/clikeep\/#(dkl_[A-Za-z0-9_-]{43})/)?.[1];
+  const file = () => JSON.parse(fs.readFileSync(path.join(root, 'clikeep', 'access.json'), 'utf8'));
+  assert.equal(file().links[0].keep, true);
+  assert.equal(file().links[0].label, 'my phone');
+  const red = await post('/.docklets/access/redeem', { slug: 'clikeep', token, return: '/clikeep/' });
+  assert.match(red.headers.get('set-cookie'), /; Max-Age=34560000; /);
+  // A second, ordinary link is written beside it without losing the first one's setting.
+  assert.equal(cli(['link', 'clikeep']).status, 0);
+  assert.deepEqual(file().links.map((l) => l.keep ?? false), [true, false]);
+  assert.match(cli(['list']).stdout, /clikeep[^\n]*"my phone", kept/);
+});
+
+test('the login page trades a kept link for its long cookie even when the browser already holds a short one', async () => {
+  const short = await newLinkToken();
+  slug('swap', { v: 1, links: [{ id: 'sho111', hash: short.hash }] });
+  const first = await post('/.docklets/access/redeem', { slug: 'swap', token: short.token, return: '/swap/' });
+  const cookie = cookieOf(first);
+  assert.match(first.headers.get('set-cookie'), /; Max-Age=604800; /);
+  assert.equal((await check('swap', { cookie })).status, 200, 'the short cookie should open the docklet');
+  // Signed in or not, the login page renders with its redeem form, which is what picks a link out of the address.
+  const page = await fetch(`${base}/.docklets/access/login?slug=swap&return=%2Fswap%2F`, { headers: { cookie }, redirect: 'manual' });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<form id="redeem" method="post" action="\/\.docklets\/access\/redeem"/);
+  const kept = cli(['link', 'swap', '--keep']).stdout.match(/#(dkl_[A-Za-z0-9_-]{43})/)[1];
+  const second = await fetch(base + '/.docklets/access/redeem', { method: 'POST', redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-test-client': client(), 'x-forwarded-host': '127.0.0.1:8080', cookie },
+    body: new URLSearchParams({ slug: 'swap', token: kept, return: '/swap/' }).toString() });
+  assert.equal(second.status, 303);
+  assert.match(second.headers.get('set-cookie'), /^dk_access_swap=v1\.[a-z0-9]{6}\.\d+\.[A-Za-z0-9_-]+; Path=\/swap; Max-Age=34560000; /);
 });
 
 test('cli link prints a full URL when the public address is known', () => {
