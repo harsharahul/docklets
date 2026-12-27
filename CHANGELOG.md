@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `DOCKLETS_ROOT_REDIRECT` sets where the gateway redirects a request for
+  `/` (default `/status/`). `docs/container.md` lists it with the other
+  gateway settings.
 - A secret link can keep its browser signed in: `access.mjs link <slug>
   --keep` (`"keep": true` on the link in `access.json`) sets a cookie valid
   for 400 days instead of 7. Revoking the link signs that browser out.

@@ -25,11 +25,13 @@ http://:8080 {
 	# The bare root redirects to the status dashboard instead of listing every
 	# slug. Individual routes still resolve; there is no public file index. The
 	# installers deploy the dashboard to /status/ so this target always exists.
+	# DOCKLETS_ROOT_REDIRECT sends the root somewhere else; it may hold
+	# placeholders, like the document root above.
 	@root {
 		path /
 		header_regexp Host {$DOCKLETS_HOST_GUARD:.*}
 	}
-	redir @root /status/ 302
+	redir @root {$DOCKLETS_ROOT_REDIRECT:/status/} 302
 
 	# Everything order-sensitive runs inside this one route block, in written
 	# order: the path guards, the access check, the app routes, then the file

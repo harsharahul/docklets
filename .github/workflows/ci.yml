@@ -583,6 +583,7 @@ jobs:
           docker run -d --name dk-ci-cell-gw --network container:dk-ci-cell \
             -e 'DOCKLETS_CADDY_ROOT=/srv/{http.request.host.labels.2}' \
             -e 'DOCKLETS_HOST_GUARD=^[a-z0-9-]+\.docklets\.test(:[0-9]+)?$' \
+            -e 'DOCKLETS_ROOT_REDIRECT=https://docklets.test/home/{http.request.host.labels.2}' \
             -e DOCKLETS_WORKER_UPSTREAM=dk-ci-cellstub:9200 \
             -v "$C/srv":/srv:ro -v "$PWD/gateway/Caddyfile":/etc/caddy/Caddyfile:ro -v "$C/routes":/etc/caddy/routes:ro \
             --read-only --tmpfs /tmp --tmpfs /data --tmpfs /config caddy:2.11-alpine
@@ -609,6 +610,8 @@ jobs:
           [ "$(code -H 'Host: evil.alpha-site.docklets.test' $B/hello/)" = 404 ] || fail "a deeper host reached alpha's folder"
           [ "$(code -H 'Host: alpha-site.example.org' $B/hello/)" = 404 ] || fail "a foreign host reached alpha's folder"
           [ "$(code -H 'Host: alpha-site.example.org' $B/)" = 404 ] || fail "a foreign host got the root redirect"
+          # the root redirect follows DOCKLETS_ROOT_REDIRECT, placeholders included
+          [ "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "${HA[@]}" $B/)" = "302 https://docklets.test/home/alpha-site" ] || fail "the root did not redirect to the configured address"
           # private docklets stay per tenant: links, cookies, and keys
           [ "$(code "${HA[@]}" -H 'Accept: text/html' $B/draft/)" = 303 ] || fail "alpha's draft did not send a browser to login"
           [ "$(curl -s "${HA[@]}" -H "Authorization: Bearer $LA" $B/draft/)" = "ALPHA DRAFT" ] || fail "alpha's link did not open alpha's draft"
