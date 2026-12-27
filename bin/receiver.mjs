@@ -259,12 +259,15 @@ function listedSlugs(root) {
  */
 function applySearchMarks(ctx, s) {
   const withFiles = new Set(liveFiles(ctx).filter((e) => e.path.includes('/')).map((e) => e.path.slice(0, e.path.indexOf('/'))));
-  for (const slug of s.unlisted) fs.rmSync(path.join(ctx.root, slug, SEARCH_MARK), { force: true });
+  // A name that is not a docklet folder (a root file, nothing at all) has no
+  // marker to remove or to carry, and must not disturb the finish.
+  const drop = (slug) => { try { fs.rmSync(path.join(ctx.root, slug, SEARCH_MARK), { force: true }); } catch {} };
+  for (const slug of s.unlisted) drop(slug);
   for (const slug of s.listed) {
     if (withFiles.has(slug) && !s.unlisted.has(slug)) fs.writeFileSync(path.join(ctx.root, slug, SEARCH_MARK), '');
   }
   for (const slug of listedSlugs(ctx.root)) {
-    if (!withFiles.has(slug)) fs.rmSync(path.join(ctx.root, slug, SEARCH_MARK), { force: true });
+    if (!withFiles.has(slug)) drop(slug);
   }
 }
 

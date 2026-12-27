@@ -123,9 +123,16 @@ test('a kept link still ends with the link: its expiry, or its removal', async (
   assert.equal(await verifyCookie(key, 'draft', c, policy({ links: [] }), NOW + 60), null);
 });
 
-test('a link that is no longer kept stops honoring its long cookie', async () => {
-  const c = await mintCookie(key, 'draft', 'k7qm2x', policy({ links: [{ ...LINK, keep: true }] }), NOW);
+test('a link that is no longer kept stops honoring its long cookie, for good', async () => {
+  const kept = policy({ links: [{ ...LINK, keep: true }] });
+  const c = await mintCookie(key, 'draft', 'k7qm2x', kept, NOW);
   assert.equal(await verifyCookie(key, 'draft', c, policy(), NOW + 60), null);
+  // Not on any later day either, the last week of its 400 included.
+  for (const day of [1, 10, 392, 394, 399]) {
+    assert.equal(await verifyCookie(key, 'draft', c, policy(), NOW + day * 86400), null, `day ${day}`);
+  }
+  // Kept again, the same cookie is good again: nothing was lost but the switch.
+  assert.equal(await verifyCookie(key, 'draft', c, kept, NOW + 394 * 86400), 'k7qm2x');
   // An ordinary week-long cookie of the same link is untouched.
   const week = await mintCookie(key, 'draft', 'k7qm2x', policy(), NOW);
   assert.equal(await verifyCookie(key, 'draft', week, policy(), NOW + 60), 'k7qm2x');

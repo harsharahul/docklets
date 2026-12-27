@@ -144,6 +144,15 @@ test('removing a whole slug removes its search marker and its folder', async () 
   assert.ok(!fs.existsSync(path.join(root, 'shown')), 'an emptied slug kept its folder for the marker');
 });
 
+test('unlisting something that is not a docklet folder changes nothing and breaks nothing', async () => {
+  const files = [{ path: 'page.html', data: 'root page' }, { path: 'plain/index.html', data: 'p' }];
+  const r = await fullSync(files, { unlisted: ['page.html', 'nothere'], listed: ['page.html'] });
+  assert.equal(r.ok, true);
+  assert.equal(fs.readFileSync(path.join(root, 'page.html'), 'utf8'), 'root page');
+  // The session ended cleanly: the next one starts.
+  assert.equal((await fullSync(files)).ok, true);
+});
+
 test('listed and unlisted take slugs only', async () => {
   for (const extra of [{ listed: 'shown' }, { listed: ['a/b'] }, { unlisted: ['../x'] }, { listed: ['.hidden'] }, { unlisted: [7] }]) {
     assert.equal((await api('POST', '/sync/start', { body: { files: [], ...extra } })).status, 400, JSON.stringify(extra));

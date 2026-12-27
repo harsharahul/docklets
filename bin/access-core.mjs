@@ -123,13 +123,15 @@ function credential(policy, cred, now) {
   return { secret: l.hash, exp: l.exp, keep: l.keep === true };
 }
 
-const macInput = (slug, cred, exp, secret) => enc.encode(`v1\n${slug}\n${cred}\n${exp}\n${secret}`);
+// A cookie minted for a kept link signs one more line, so it is a different
+// cookie from an ordinary one: it is honored only while its link is kept.
+const macInput = (slug, cred, exp, secret, keep = false) => enc.encode(`v1\n${slug}\n${cred}\n${exp}\n${secret}${keep ? '\nkeep' : ''}`);
 
 export async function mintCookie(key, slug, cred, policy, now) {
   const c = credential(policy, cred, now);
   if (!c) return null;
   const exp = Math.floor(Math.min(now + (c.keep ? KEEP_MAX_AGE : COOKIE_MAX_AGE), c.exp ?? Infinity));
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, macInput(slug, cred, exp, c.secret)));
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, macInput(slug, cred, exp, c.secret, c.keep)));
   return `v1.${cred}.${exp}.${b64url(mac)}`;
 }
 
@@ -143,11 +145,13 @@ export async function verifyCookie(key, slug, value, policy, now) {
   if (exp <= now) return null;
   const c = credential(policy, cred, now);
   if (!c || (c.exp !== null && exp > c.exp)) return null;
-  // A long cookie is good only while its link is still a kept one.
-  if (!c.keep && exp - now > COOKIE_MAX_AGE) return null;
   try {
-    const ok = await crypto.subtle.verify('HMAC', key, fromB64url(mac), macInput(slug, cred, exp, c.secret));
-    return ok ? cred : null;
+    const sig = fromB64url(mac);
+    // An ordinary cookie is good whether or not its link is kept; a long
+    // one only while the link is kept, so switching that off ends it.
+    if (await crypto.subtle.verify('HMAC', key, sig, macInput(slug, cred, exp, c.secret))) return cred;
+    if (c.keep && await crypto.subtle.verify('HMAC', key, sig, macInput(slug, cred, exp, c.secret, true))) return cred;
+    return null;
   } catch { return null; }
 }
 
