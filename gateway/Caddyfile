@@ -56,9 +56,20 @@ http://:8080 {
 		respond @noncanon "Bad Request" 400
 
 		# A slug's access policy is never served, by the file server or by an
-		# app that serves its own folder.
-		@policy path_regexp ^/[^/]+/(access\.json|\.access\.json\..*|\.searchable)$
+		# app that serves its own folder. The match ignores letter case: some
+		# disks find a file under any spelling of its name.
+		@policy path_regexp (?i)^/[^/]+/(access\.json|\.access\.json\..*|\.searchable)$
 		error @policy 404
+
+		# A first path segment that starts with a dot belongs to the gateway
+		# (its own folders, staging areas, a checkout's metadata) and is never
+		# served, under any spelling. The access pages, the status feed and
+		# .well-known are the exceptions.
+		@dotroot {
+			path_regexp ^/\.
+			not path /.docklets/* /.status.json /.well-known/*
+		}
+		error @dotroot 404
 
 		# Login page, password unlock, and secret-link redeem for private slugs.
 		handle /.docklets/access/* {
@@ -131,9 +142,14 @@ http://:8080 {
 		# matched requests, so proxied slugs never fall through to file_server.
 		import /etc/caddy/routes/*.caddy
 
+		# The names file_server hides below are refused here in any letter
+		# case, since hide compares names exactly and a disk may not.
+		@hiddenname path_regexp (?i)(^|/)(\.gateway|\.data|\.git|\.worker|\.searchable|agents\.md|claude\.md|admin-ui\.html|\.staging-[^/]*|caddyfile|[^/]*\.plist|[^/]*\.sh|[^/]*\.mjs|[^/]*\.log|\.ds_store|app\.json(\.[^/]*)?|access\.json|\.access\.json\.[^/]*)(/|$)
+		error @hiddenname 404
+
 		# No `browse`: a directory without index.html 404s instead of listing files.
 		file_server {
-			hide .gateway .data .git .worker .searchable AGENTS.md CLAUDE.md admin-ui.html .staging-* Caddyfile *.plist *.sh *.mjs *.log .DS_Store app.json access.json .access.json.*
+			hide .gateway .data .git .worker .searchable AGENTS.md CLAUDE.md admin-ui.html .staging-* Caddyfile *.plist *.sh *.mjs *.log .DS_Store app.json app.json.* access.json .access.json.*
 		}
 	}
 

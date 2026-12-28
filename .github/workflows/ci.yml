@@ -637,6 +637,12 @@ jobs:
           [ -n "$(robots "${HB[@]}" -H 'Accept: text/html' $B/draft/)" ] || fail "a private docklet's login redirect was offered to search engines"
           [ "$(code "${HB[@]}" $B/open/.searchable)" = 404 ] || fail "the search marker was served"
           [ "$(code "${HA[@]}" $B/api/.searchable)" = 404 ] || fail "the search marker of a worker slug was served"
+          # hidden names are refused under any spelling (a disk may ignore letter case)
+          docker exec dk-ci-cell sh -c 'mkdir -p /srv/bravo-site/.GATEWAY && echo x > /srv/bravo-site/.GATEWAY/x.txt && echo y > /srv/bravo-site/open/ACCESS.JSON && echo z > /srv/bravo-site/open/NOTES.SH' || fail "could not place the case variants"
+          [ "$(code "${HB[@]}" $B/.GATEWAY/x.txt)" = 404 ] || fail "a case variant of a gateway folder was served"
+          [ "$(code "${HB[@]}" $B/open/ACCESS.JSON)" = 404 ] || fail "a case variant of an access file was served"
+          [ "$(code "${HB[@]}" $B/open/NOTES.SH)" = 404 ] || fail "a case variant of a hidden file type was served"
+          [ "$(curl -s "${HB[@]}" $B/open/)" = "BRAVO OPEN" ] || fail "the hidden-name rules broke an ordinary page"
           # purge takes one tenant's folder, with that tenant's credential only
           [ "$(code -X POST -H 'X-Docklets-Tenant: alpha-site' -H "Authorization: Bearer $TB" $R/sync/purge)" = 401 ] || fail "purge accepted another tenant's token"
           [ "$(code -X POST -H 'X-Docklets-Tenant: alpha-site' -H "Authorization: Bearer $TA" $R/sync/purge)" = 200 ] || fail "purge refused the tenant's own token"
