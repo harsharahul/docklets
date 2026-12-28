@@ -200,6 +200,20 @@ test('the login page ignores unknown error codes, including inherited names', as
   assert.doesNotMatch(html, /role="alert"/);
 });
 
+test('an access file too large to be a policy keeps the slug closed without being parsed', async () => {
+  const links = Array.from({ length: 900 }, (_, i) => ({ id: `l${String(i).padStart(5, '0')}`, hash: 'A'.repeat(43), label: 'x'.repeat(30) }));
+  const text = JSON.stringify({ v: 1, links });
+  assert.ok(text.length > 65536);
+  slug('toobig', text);
+  const r = await check('toobig');
+  assert.equal(r.status, 503);
+  // A policy just under the limit still works.
+  const small = JSON.stringify({ v: 1, links: links.slice(0, 450) });
+  assert.ok(small.length < 65536);
+  slug('bigok', small);
+  assert.equal((await check('bigok')).status, 303);
+});
+
 test('a policy replaced within the same second is reread', async () => {
   slug('fresh', { v: 1, password: scryptHash('first-pass') });
   const p = path.join(root, 'fresh', 'access.json');

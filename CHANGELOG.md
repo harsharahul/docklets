@@ -29,6 +29,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/manifest.md` has the API, the limits and how to verify a delivery;
   `examples/guestbook-worker` sends a notice for each new entry.
 
+### Security
+
+- The gateway refuses its hidden names (its own folders, a slug's access
+  file, the file types it never serves) under any letter case, and any
+  first path segment that starts with a dot other than `.docklets`,
+  `.status.json` and `.well-known`. A paused app's manifest is hidden too.
+- The sync receiver refuses names the disk cannot store and paths that are
+  both a file and a folder, and an upload that cannot be stored fails that
+  request only. Slug lists in a sync session hold at most 1000 names.
+- An access file over 64 KiB keeps its slug closed and is refused by a
+  sync.
+
 ## [0.7.0] - 2026-11-06
 
 ### Added

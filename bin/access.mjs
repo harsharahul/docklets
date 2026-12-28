@@ -63,6 +63,7 @@ const MAX_BODY = 4096;
 const ACCESS_FILE = 'access.json';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const SEARCH = process.env.DOCKLETS_SEARCH === 'listed' ? 'listed' : 'all';
+const MAX_POLICY_BYTES = 65536;
 const TOKEN_RE = /^dkl_[A-Za-z0-9_-]{43}$/;
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -113,10 +114,15 @@ function loadPolicy(space, seg) {
   const hit = policyCache.get(seg);
   if (hit && hit.stamp === stamp) return hit.result;
   let result;
-  try {
-    const r = parsePolicy(fs.readFileSync(p, 'utf8'));
-    result = r.ok ? { policy: r.policy } : { error: r.error };
-  } catch { result = { error: 'unreadable' }; }
+  // A policy is a few links and a password hash. Anything far larger is not
+  // read at all: the slug stays closed, as with any file that does not parse.
+  if (st.size > MAX_POLICY_BYTES) result = { error: 'too large' };
+  else {
+    try {
+      const r = parsePolicy(fs.readFileSync(p, 'utf8'));
+      result = r.ok ? { policy: r.policy } : { error: r.error };
+    } catch { result = { error: 'unreadable' }; }
+  }
   if (result.error) log(`${space.name ? space.name + ': ' : ''}${seg}/${ACCESS_FILE} is invalid (${result.error}); it stays closed`);
   policyCache.set(seg, { stamp, result });
   return result;
