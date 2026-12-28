@@ -66,6 +66,9 @@ before(async () => {
   fs.writeFileSync(path.join(hashDir, 'bravo'), hashOf(TOK.bravo) + '\n');
   const adminHash = path.join(hashDir, '.cell-admin');
   fs.writeFileSync(adminHash, hashOf(TOK.admin) + '\n');
+  // What a purge interrupted by a restart leaves behind.
+  fs.mkdirSync(path.join(root, '.purged-old-1', 'site'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.purged-old-1', 'site', 'index.html'), 'left over');
   child = spawn(process.execPath, [RECEIVER], {
     env: { ...process.env, DOCKLETS_ROOT: root, DOCKLETS_SYNC_HASH_DIR: hashDir, DOCKLETS_CELL_ADMIN_HASH_FILE: adminHash,
       DOCKLETS_RECEIVER_PORT: '0', DOCKLETS_SYNC_MAX_BYTES: '1000000', DOCKLETS_SYNC_MAX_FILE_BYTES: '500000' },
@@ -174,4 +177,20 @@ test('single-root mode is unchanged: no header needed, no cell feature, no purge
     assert.equal((await fetch(url + '/sync/manifest', { headers: { authorization: 'Bearer dksync_single' } })).status, 200);
     assert.equal((await fetch(url + '/sync/purge', { method: 'POST', headers: { authorization: 'Bearer dksync_single' } })).status, 404);
   } finally { proc.kill(); }
+});
+
+test('a folder left behind by an interrupted purge is removed when the receiver starts', () => {
+  assert.equal(fs.existsSync(path.join(root, '.purged-old-1')), false);
+});
+
+test('a purge leaves nothing beside the tenant folders', async () => {
+  const data = 'bye';
+  const start = await api('POST', '/sync/start', { tenant: 'bravo', token: TOK.bravo,
+    body: { files: [{ path: 'tmp/index.html', size: 3, sha256: createHash('sha256').update(data).digest('hex') }] } });
+  const { session } = await start.json();
+  await api('PUT', `/sync/file?session=${session}&path=tmp%2Findex.html`, { tenant: 'bravo', token: TOK.bravo, raw: data });
+  await api('POST', '/sync/finish', { tenant: 'bravo', token: TOK.bravo, body: { session } });
+  assert.equal((await api('POST', '/sync/purge', { tenant: 'bravo', token: TOK.bravo })).status, 200);
+  assert.deepEqual(fs.readdirSync(root).filter((e) => e.startsWith('.purged-')), []);
+  assert.equal(fs.existsSync(path.join(root, 'bravo')), false);
 });

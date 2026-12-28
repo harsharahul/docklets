@@ -157,13 +157,42 @@ export async function verifyCookie(key, slug, value, policy, now) {
 
 export const cookieName = (slug) => `dk_access_${slug}`;
 
-export function readCookie(header, name) {
-  if (typeof header !== 'string') return null;
+/**
+ * Every value sent under `name`, in the order sent, up to `max`. A browser
+ * can hold several cookies of one name (set for different paths or by a
+ * sibling host on a shared parent domain), and sends them all.
+ */
+export function readCookies(header, name, max = 5) {
+  const out = [];
+  if (typeof header !== 'string') return out;
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
-    if (i >= 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+    if (i >= 0 && part.slice(0, i).trim() === name) {
+      out.push(part.slice(i + 1).trim());
+      if (out.length >= max) break;
+    }
   }
-  return null;
+  return out;
+}
+
+export const readCookie = (header, name) => readCookies(header, name, 1)[0] ?? null;
+
+/**
+ * A map for parsed policies, keyed by slug. Only names shaped like a slug
+ * are kept (nothing else is ever served from a policy), and it starts over
+ * when full, so its size never follows what visitors ask for.
+ */
+export function policyCache(max = 10_000) {
+  const m = new Map();
+  return {
+    get: (name) => m.get(name),
+    set(name, value) {
+      if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(name)) return;
+      if (m.size >= max && !m.has(name)) m.clear();
+      m.set(name, value);
+    },
+    get size() { return m.size; },
+  };
 }
 
 /**
@@ -177,8 +206,9 @@ export async function decide({ policy, slug, key, now, method, accept, cookieHea
     const l = policy.links.find((x) => x.hash === h && (x.exp === null || x.exp > now));
     if (l) return { action: 'allow', cred: l.id, via: 'bearer' };
   }
-  const c = readCookie(cookieHeader, cookieName(slug));
-  if (c) {
+  // Each cookie of this name is tried: one that does not verify (stale, or
+  // planted by another site on the same parent domain) must not hide a good one.
+  for (const c of readCookies(cookieHeader, cookieName(slug))) {
     const cred = await verifyCookie(key, slug, c, policy, now);
     if (cred) return { action: 'allow', cred, via: 'cookie' };
   }

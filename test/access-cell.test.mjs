@@ -144,3 +144,15 @@ test('the login page belongs to the tenant it is asked about', async () => {
   assert.equal(anon.status, 403);
   await anon.text();
 });
+
+test("one tenant's password checks never use up every slot", async () => {
+  // alpha keeps the service busy with its own correct password; a visitor
+  // of bravo arriving meanwhile still gets a check.
+  const flood = Array.from({ length: 8 }, () => post('alpha', '/.docklets/access/unlock', { slug: 'draft', password: 'alpha-pass', return: '/draft/' }));
+  await new Promise((r) => setTimeout(r, 8));
+  const other = await post('bravo', '/.docklets/access/unlock', { slug: 'draft', password: 'bravo-pass', return: '/draft/' });
+  const locs = (await Promise.all(flood)).map((r) => r.headers.get('location'));
+  assert.equal(other.headers.get('location'), '/draft/', 'bravo was turned away while alpha held the slots');
+  assert.ok(locs.includes('/draft/'), 'alpha itself still gets through');
+  assert.ok(locs.some((l) => /e=busy/.test(l)), 'alpha was not held to its share');
+});

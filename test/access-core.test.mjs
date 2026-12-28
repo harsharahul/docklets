@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parsePolicy, sha256b64url, newLinkToken, newLinkId, generatePassword, importAccessKey,
-  mintCookie, verifyCookie, decide, safeReturn, readCookie, cookieName, secureFor, linkPath,
+  mintCookie, verifyCookie, decide, safeReturn, readCookie, readCookies, policyCache, cookieName, secureFor, linkPath,
   COOKIE_MAX_AGE, KEEP_MAX_AGE, indexable,
 } from '../bin/access-core.mjs';
 
@@ -214,4 +214,35 @@ test('a docklet is listed in search engines only when it is public, and in liste
   }
   // An unknown mode reads as the default.
   assert.equal(indexable({ mode: 'nonsense', private: false, marked: false }), true);
+});
+
+test('a planted cookie of the same name does not hide the real one', async () => {
+  const key = await importAccessKey(new Uint8Array(32).fill(7));
+  const policy = parsePolicy(JSON.stringify({ v: 1, password: 'scrypt$16384$c2FsdA$aGFzaA' })).policy;
+  const now = 1_700_000_000;
+  const good = await mintCookie(key, 'draft', 'pw', policy, now);
+  const name = cookieName('draft');
+  const base = { policy, slug: 'draft', key, now, method: 'GET', accept: 'text/html' };
+  assert.deepEqual(readCookies(`${name}=x; other=1; ${name}=${good}`, name), ['x', good]);
+  assert.deepEqual(await decide({ ...base, cookieHeader: `${name}=x; ${name}=${good}` }), { action: 'allow', cred: 'pw', via: 'cookie' });
+  // Only a handful are tried: a header stuffed with junk is not worth more work.
+  const stuffed = `${Array.from({ length: 5 }, (_, i) => `${name}=junk${i}`).join('; ')}; ${name}=${good}`;
+  assert.equal(readCookies(stuffed, name).length, 5);
+  assert.deepEqual(await decide({ ...base, cookieHeader: stuffed }), { action: 'login' });
+  assert.equal(readCookie(`${name}=x; ${name}=${good}`, name), 'x');
+});
+
+test('the policy cache holds slug names only, and starts over when full', () => {
+  const c = policyCache(3);
+  c.set('casey', 1);
+  c.set('cAsEy', 2);
+  c.set('Notes.txt', 3);
+  assert.equal(c.get('casey'), 1);
+  assert.equal(c.get('cAsEy'), undefined);
+  assert.equal(c.size, 1);
+  c.set('b', 2); c.set('c', 3);
+  assert.equal(c.size, 3);
+  c.set('d', 4);
+  assert.equal(c.size, 1);
+  assert.equal(c.get('d'), 4);
 });
