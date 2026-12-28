@@ -142,6 +142,15 @@ http://:8080 {
 		# matched requests, so proxied slugs never fall through to file_server.
 		import /etc/caddy/routes/*.caddy
 
+		# A paused app (its manifest set aside as app.json.paused) has no
+		# route above, so its program files would be handed out as static
+		# files. A paused slug serves nothing until it is resumed.
+		@pausable path_regexp ps (?i)^/([a-z0-9][a-z0-9-]{0,40})(/|$)
+		route @pausable {
+			@paused file /{re.ps.1}/app.json.paused
+			error @paused 404
+		}
+
 		# The names file_server hides below are refused here in any letter
 		# case, since hide compares names exactly and a disk may not.
 		@hiddenname path_regexp (?i)(^|/)(\.gateway|\.data|\.git|\.worker|\.searchable|agents\.md|claude\.md|admin-ui\.html|\.staging-[^/]*|caddyfile|[^/]*\.plist|[^/]*\.sh|[^/]*\.mjs|[^/]*\.log|\.ds_store|app\.json(\.[^/]*)?|access\.json|\.access\.json\.[^/]*)(/|$)
@@ -158,6 +167,13 @@ http://:8080 {
 		X-Frame-Options SAMEORIGIN
 		Referrer-Policy strict-origin-when-cross-origin
 	}
+
+	# A service worker controls the folder its script is served from. No app
+	# may widen that: every docklet on a host shares one origin. This is a
+	# directive of its own on purpose: removing a header is applied as the
+	# response is written, and inside the block above it would delay those
+	# three as well, taking them off error pages.
+	header -Service-Worker-Allowed
 
 	# A missing path answers with something readable instead of a blank
 	# page. Drop your own 404.html in the asset root to replace it; the

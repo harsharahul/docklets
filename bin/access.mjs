@@ -20,6 +20,7 @@
  *                                  (default: first X-Forwarded-For entry)
  *   DOCKLETS_ACCESS_MAX_FAILS      failed attempts per client per 10 minutes (default: 10)
  *   DOCKLETS_ACCESS_MAX_VERIFIES   concurrent password checks      (default: 2)
+ *                                  (in a cell, one tenant gets at most half)
  *   DOCKLETS_SEARCH                which public slugs search engines may index: all | listed
  *                                  (default: all). With "listed", only a slug holding an
  *                                  empty .searchable file. Private slugs never are.
@@ -44,7 +45,7 @@ import path from 'node:path';
 import {
   parsePolicy, decide, mintCookie, cookieName, safeReturn, loginLocation, secureFor,
   importAccessKey, newLinkToken, newLinkId, generatePassword, linkPath, sha256b64url,
-  indexable,
+  indexable, policyCache,
 } from './access-core.mjs';
 import { scryptHash, scryptVerifyAsync, SEARCH_MARK } from './sync-common.mjs';
 
@@ -74,7 +75,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
  * cookie key. One space for a single folder; one per tenant in a cell.
  * ------------------------------------------------------------------------- */
 
-const makeSpace = (name, root, keyFile) => ({ name, root, keyFile, keyPromise: null, policyCache: new Map() });
+const makeSpace = (name, root, keyFile) => ({ name, root, keyFile, keyPromise: null, policyCache: policyCache(), verifying: 0 });
 const SINGLE = makeSpace('', ROOT, KEY_FILE);
 const spaces = new Map();
 
@@ -158,6 +159,9 @@ async function loadKey(keyFile) {
 
 const fails = new Map();
 let verifying = 0;
+// In a cell one tenant holds at most half of the password-check slots, so
+// its own traffic cannot keep every other tenant's visitors waiting.
+const SPACE_VERIFIES = MULTI ? Math.max(1, Math.floor(MAX_VERIFIES / 2)) : MAX_VERIFIES;
 
 function clientOf(req) {
   const raw = (CLIENT_HEADER && req.headers[CLIENT_HEADER]) || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
@@ -276,9 +280,9 @@ async function unlockOrRedeem(req, res, kind) {
   if (kind === 'unlock') {
     const pw = r.form.get('password') || '';
     if (st.policy.password && pw.length >= 1 && pw.length <= 128) {
-      if (verifying >= MAX_VERIFIES) return redirect(res, loginWith(slug, ret, 'busy'));
-      verifying++;
-      try { if (await scryptVerifyAsync(pw, st.policy.password)) cred = 'pw'; } finally { verifying--; }
+      if (verifying >= MAX_VERIFIES || space.verifying >= SPACE_VERIFIES) return redirect(res, loginWith(slug, ret, 'busy'));
+      verifying++; space.verifying++;
+      try { if (await scryptVerifyAsync(pw, st.policy.password)) cred = 'pw'; } finally { verifying--; space.verifying--; }
     }
   } else {
     const token = r.form.get('token') || '';

@@ -210,7 +210,7 @@ bodies and header values are never kept.
 | `DOCKLETS_ACCESS_SECURE` | `auto` | `1` or `0` force the cookie's `Secure` flag |
 | `DOCKLETS_ACCESS_CLIENT_HEADER` | first `X-Forwarded-For` entry | header that names the visitor for failure limits, for example `CF-Connecting-IP` behind a CDN |
 | `DOCKLETS_ACCESS_MAX_FAILS` | `10` | failed attempts per visitor per 10 minutes |
-| `DOCKLETS_ACCESS_MAX_VERIFIES` | `2` | password checks at once (each scrypt check uses about 16 MB) |
+| `DOCKLETS_ACCESS_MAX_VERIFIES` | `2` | password checks at once (each scrypt check uses about 16 MB); in a cell, one tenant holds at most half of them |
 | `DOCKLETS_SEARCH` | `all` | `listed` keeps public slugs out of search engines unless they hold an empty `.searchable` file (see Search engines) |
 | `DOCKLETS_ACCESS_UPSTREAM` | `127.0.0.1:9100` | where the gateway finds the access service |
 | `DOCKLETS_ACCESS` | `docklets-access` | the access container's name (`serve.sh`) |

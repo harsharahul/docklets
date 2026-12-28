@@ -79,6 +79,7 @@ const SESSION_TTL = 600_000;
 const VERIFIED_TTL = 60_000;
 const CELL = Boolean(HASH_DIR);
 const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,39}[a-z0-9])?$/;
+const PURGED = '.purged-'; // a tenant folder on its way out (see handlePurge)
 
 if (!ROOT || !fs.existsSync(ROOT)) { console.error(`DOCKLETS_ROOT does not exist: ${ROOT}`); process.exit(1); }
 if (!CELL && !HASH_FILE) { console.error('DOCKLETS_SYNC_TOKEN_HASH_FILE is required'); process.exit(1); }
@@ -194,6 +195,27 @@ function activeSession(ctx) {
   return s && !s.starting ? s : null;
 }
 
+/**
+ * Whether a folder on the way to `rel` is a symbolic link. Such a path
+ * leads out of the folder, so it is never read, written or marked.
+ */
+function throughLink(root, rel, { whole = false } = {}) {
+  const parts = rel.split('/');
+  let dir = root;
+  for (let i = 0; i < parts.length - (whole ? 0 : 1); i++) {
+    dir = path.join(dir, parts[i]);
+    try { if (fs.lstatSync(dir).isSymbolicLink()) return true; } catch { return false; }
+  }
+  return false;
+}
+
+// A slug's access.json is what keeps it private. It goes in before the
+// slug's other files and comes out after them, so a docklet that is private
+// before and after a change is never open part way through it.
+const isLock = (p) => /^[^/]+\/access\.json$/.test(p);
+const locksFirst = (paths) => [...paths].sort((a, b) => Number(isLock(b)) - Number(isLock(a)));
+const locksLast = (paths) => [...paths].sort((a, b) => Number(isLock(a)) - Number(isLock(b)));
+
 /** Every entry currently in the live tree, by manifest rules. */
 function liveFiles(ctx) {
   const out = [];
@@ -261,7 +283,10 @@ function applySearchMarks(ctx, s) {
   const withFiles = new Set(liveFiles(ctx).filter((e) => e.path.includes('/')).map((e) => e.path.slice(0, e.path.indexOf('/'))));
   // A name that is not a docklet folder (a root file, nothing at all) has no
   // marker to remove or to carry, and must not disturb the finish.
-  const drop = (slug) => { try { fs.rmSync(path.join(ctx.root, slug, SEARCH_MARK), { force: true }); } catch {} };
+  const drop = (slug) => {
+    if (throughLink(ctx.root, slug, { whole: true })) return;
+    try { fs.rmSync(path.join(ctx.root, slug, SEARCH_MARK), { force: true }); } catch {}
+  };
   for (const slug of s.unlisted) drop(slug);
   for (const slug of s.listed) {
     if (withFiles.has(slug) && !s.unlisted.has(slug)) fs.writeFileSync(path.join(ctx.root, slug, SEARCH_MARK), '');
@@ -281,9 +306,10 @@ const folderList = (v) => Array.isArray(v) && v.length <= MAX_SLUGS && v.every((
 const slugList = (v) => Array.isArray(v) && v.length <= MAX_SLUGS && v.every((s) => typeof s === 'string' && SLUG_RE.test(s));
 
 /** Why a manifest cannot be stored as it stands, or null. */
-function manifestProblem(files) {
+function manifestProblem(files, root) {
   const paths = new Set(files.map((f) => f.path));
   for (const f of files) {
+    if (throughLink(root, f.path)) return `path goes through a link: ${JSON.stringify(f.path.slice(0, 60))}`;
     const parts = f.path.split('/');
     if (parts.some((part) => Buffer.byteLength(part) > MAX_NAME_BYTES)) return `name too long: ${JSON.stringify(f.path.slice(0, 60))}`;
     for (let i = 1; i < parts.length; i++) {
@@ -309,7 +335,7 @@ async function handleStart(ctx, body) {
     total += f.size;
   }
   if (total > MAX_BYTES) return { code: 413, body: { error: 'over quota', maxBytes: MAX_BYTES } };
-  const problem = manifestProblem(files);
+  const problem = manifestProblem(files, ctx.root);
   if (problem) return { code: 400, body: { error: `bad manifest entry: ${problem}` } };
   const pub = body.public ?? [];
   if (!folderList(pub)) return { code: 400, body: { error: 'public must be a list of slugs' } };
@@ -372,6 +398,7 @@ function handleRead(ctx, res, u) {
   if (!validRelPath(p)) return sendJson(res, 400, { error: 'bad path' });
   const live = path.join(ctx.root, p);
   let st;
+  if (throughLink(ctx.root, p)) return sendJson(res, 404, { error: 'no such file' });
   try { st = fs.lstatSync(live); } catch { return sendJson(res, 404, { error: 'no such file' }); }
   if (!st.isFile()) return sendJson(res, 404, { error: 'no such file' });
   res.writeHead(200, {
@@ -433,12 +460,16 @@ function handleFinish(ctx, body) {
   if (!s || body?.session !== s.id) return { code: 404, body: { error: 'unknown session' } };
   const missing = [...s.need].filter((p) => !s.received.has(p));
   if (missing.length) return { code: 409, body: { error: 'missing files', missing: missing.slice(0, 20) } };
+  // Checked at start, and again now that the files are about to move: a
+  // folder that became a link meanwhile would carry them out of the tree.
+  const linked = [...s.received].find((p) => throughLink(ctx.root, p));
+  if (linked) return { code: 409, body: { error: `path goes through a link: ${JSON.stringify(linked.slice(0, 60))}` } };
 
   fs.writeFileSync(ctx.lock, s.id);
   try {
     // rename replaces a file atomically, so there is never a moment without
-    // it (a slug's access.json included).
-    for (const p of s.received) {
+    // it (a slug's access.json included). Access files move first.
+    for (const p of locksFirst(s.received)) {
       const dest = path.join(ctx.root, p);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.renameSync(path.join(s.staging, p), dest);
@@ -448,8 +479,11 @@ function handleFinish(ctx, body) {
     const gone = liveFiles(ctx).map((e) => e.path).filter((p) => !s.files.has(p));
     const kept = keptLocks(gone, s.files, s.pub);
     let deleted = 0;
-    for (const p of gone) {
-      if (!kept.has(p)) { fs.rmSync(path.join(ctx.root, p), { force: true }); deleted++; }
+    // unlink takes a file or a link itself (never what a link points at).
+    for (const p of locksLast(gone)) {
+      if (kept.has(p)) continue;
+      try { fs.unlinkSync(path.join(ctx.root, p)); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      deleted++;
     }
     applySearchMarks(ctx, s);
     pruneEmptyDirs(ctx.root);
@@ -484,11 +518,26 @@ function handlePurge(ctx) {
   let removed = 0;
   if (fs.existsSync(ctx.root)) {
     removed = liveFiles(ctx).length;
-    fs.rmSync(ctx.root, { recursive: true, force: true });
+    // Out of the served tree in one step, then deleted: no request meets a
+    // folder half gone. If it cannot be moved it is deleted where it is.
+    const aside = path.join(ROOT, `${PURGED}${ctx.name}-${randomBytes(6).toString('hex')}`);
+    try { fs.renameSync(ctx.root, aside); } catch { fs.rmSync(ctx.root, { recursive: true, force: true }); }
   }
   ctx.prepared = false;
+  // Whatever a purge of this tenant set aside is deleted now: this one's,
+  // and any an earlier one could not finish. A folder that still resists
+  // stays out of service; the next purge and the next start try it again.
+  let leftover = false;
+  const mine = new RegExp(`^\\.purged-${ctx.name}-[0-9a-f]{12}$`);
+  for (const e of fs.readdirSync(ROOT)) {
+    if (!mine.test(e)) continue;
+    try { fs.rmSync(path.join(ROOT, e), { recursive: true, force: true }); } catch (err) {
+      leftover = true;
+      log(`${ctx.name}: purged folder ${e} could not be deleted yet (${err.code || err.message})`);
+    }
+  }
   log(`${ctx.name}: purged (${removed} files)`);
-  return { ok: true, removed };
+  return { ok: true, removed, ...(leftover ? { leftover: true } : {}) };
 }
 
 /** Cell mode: the tenant folders on disk, for the control plane's sweep. */
@@ -511,6 +560,10 @@ function sendJson(res, code, body) {
 if (!CELL) {
   prepare(contextFor(''));
 } else {
+  // A purge cut short by a restart leaves its folder set aside; finish it.
+  try {
+    for (const e of fs.readdirSync(ROOT)) if (e.startsWith(PURGED)) fs.rmSync(path.join(ROOT, e), { recursive: true, force: true });
+  } catch {}
   for (const name of tenantRoots()) {
     if (fs.existsSync(path.join(HASH_DIR, name))) prepare(contextFor(name));
   }
