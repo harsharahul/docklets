@@ -54,7 +54,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { RESERVED_TOP, validRelPath, hashFile, scryptHash, scryptVerifyAsync, markWorkers, writeStatusFeed, SEARCH_MARK } from './sync-common.mjs';
+import { RESERVED_TOP, SLUG_RE, validRelPath, hashFile, scryptHash, scryptVerifyAsync, markWorkers, writeStatusFeed, SEARCH_MARK } from './sync-common.mjs';
 
 if (process.argv[2] === '--hash') {
   const t = process.argv[3];
@@ -271,7 +271,28 @@ function applySearchMarks(ctx, s) {
   }
 }
 
-const slugList = (v) => Array.isArray(v) && v.every((s) => validRelPath(s) && !s.includes('/'));
+// Limits a manifest must respect before anything is written: a name the
+// disk can hold (with room for the staging suffix), an access file of the
+// size a policy ever is, and slug lists of a sane length.
+const MAX_NAME_BYTES = 250;
+const MAX_POLICY_BYTES = 65536;
+const MAX_SLUGS = 1000;
+const folderList = (v) => Array.isArray(v) && v.length <= MAX_SLUGS && v.every((s) => validRelPath(s) && !s.includes('/'));
+const slugList = (v) => Array.isArray(v) && v.length <= MAX_SLUGS && v.every((s) => typeof s === 'string' && SLUG_RE.test(s));
+
+/** Why a manifest cannot be stored as it stands, or null. */
+function manifestProblem(files) {
+  const paths = new Set(files.map((f) => f.path));
+  for (const f of files) {
+    const parts = f.path.split('/');
+    if (parts.some((part) => Buffer.byteLength(part) > MAX_NAME_BYTES)) return `name too long: ${JSON.stringify(f.path.slice(0, 60))}`;
+    for (let i = 1; i < parts.length; i++) {
+      if (paths.has(parts.slice(0, i).join('/'))) return `both a file and a folder: ${JSON.stringify(parts.slice(0, i).join('/').slice(0, 60))}`;
+    }
+    if (/^[^/]+\/access\.json$/.test(f.path) && f.size > MAX_POLICY_BYTES) return `access file too large: ${JSON.stringify(f.path.slice(0, 60))}`;
+  }
+  return null;
+}
 
 async function handleStart(ctx, body) {
   const files = body?.files;
@@ -288,10 +309,10 @@ async function handleStart(ctx, body) {
     total += f.size;
   }
   if (total > MAX_BYTES) return { code: 413, body: { error: 'over quota', maxBytes: MAX_BYTES } };
+  const problem = manifestProblem(files);
+  if (problem) return { code: 400, body: { error: `bad manifest entry: ${problem}` } };
   const pub = body.public ?? [];
-  if (!Array.isArray(pub) || !pub.every((s) => validRelPath(s) && !s.includes('/'))) {
-    return { code: 400, body: { error: 'public must be a list of slugs' } };
-  }
+  if (!folderList(pub)) return { code: 400, body: { error: 'public must be a list of slugs' } };
   const listed = body.listed ?? [];
   const unlisted = body.unlisted ?? [];
   if (!slugList(listed) || !slugList(unlisted)) return { code: 400, body: { error: 'listed and unlisted must be lists of slugs' } };
@@ -368,16 +389,23 @@ function handleUpload(ctx, req, res, u) {
   if (!s.need.has(p)) return sendJson(res, 409, { error: 'path not in need list' });
   const want = s.files.get(p);
   const dest = path.join(s.staging, p);
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
   const tmp = dest + '.part';
-  const out = fs.createWriteStream(tmp);
+  // A file that cannot be stored fails this one request: the session may
+  // have ended meanwhile, or the disk may refuse the name.
+  let out;
+  try {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    out = fs.createWriteStream(tmp);
+  } catch { return sendJson(res, 500, { error: 'cannot store file' }); }
   const h = createHash('sha256');
   let n = 0, failed = false;
   const fail = (code, msg) => {
     if (failed) return; failed = true;
     out.destroy(); try { fs.unlinkSync(tmp); } catch {}
-    sendJson(res, code, { error: msg }); req.destroy();
+    if (!res.headersSent) sendJson(res, code, { error: msg });
+    req.destroy();
   };
+  out.on('error', () => fail(500, 'cannot store file'));
   req.on('data', (c) => {
     n += c.length;
     if (n > want.size) return fail(413, 'more bytes than declared');
@@ -387,11 +415,12 @@ function handleUpload(ctx, req, res, u) {
   req.on('end', () => {
     if (failed) return;
     out.end(() => {
+      if (failed) return;
       if (n !== want.size || h.digest('hex') !== want.sha256) {
         try { fs.unlinkSync(tmp); } catch {}
         return sendJson(res, 422, { error: 'content does not match manifest' });
       }
-      fs.renameSync(tmp, dest);
+      try { fs.renameSync(tmp, dest); } catch { return fail(500, 'cannot store file'); }
       s.received.add(p);
       s.bytes += n;
       sendJson(res, 200, { ok: true });

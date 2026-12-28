@@ -145,10 +145,11 @@ test('removing a whole slug removes its search marker and its folder', async () 
 });
 
 test('unlisting something that is not a docklet folder changes nothing and breaks nothing', async () => {
-  const files = [{ path: 'page.html', data: 'root page' }, { path: 'plain/index.html', data: 'p' }];
-  const r = await fullSync(files, { unlisted: ['page.html', 'nothere'], listed: ['page.html'] });
+  const files = [{ path: 'rootfile', data: 'root page' }, { path: 'plain/index.html', data: 'p' }];
+  // "rootfile" is a file at the root and "nothere" does not exist: neither has a marker to touch.
+  const r = await fullSync(files, { unlisted: ['rootfile', 'nothere'], listed: ['rootfile'] });
   assert.equal(r.ok, true);
-  assert.equal(fs.readFileSync(path.join(root, 'page.html'), 'utf8'), 'root page');
+  assert.equal(fs.readFileSync(path.join(root, 'rootfile'), 'utf8'), 'root page');
   // The session ended cleanly: the next one starts.
   assert.equal((await fullSync(files)).ok, true);
 });
@@ -157,6 +158,71 @@ test('listed and unlisted take slugs only', async () => {
   for (const extra of [{ listed: 'shown' }, { listed: ['a/b'] }, { unlisted: ['../x'] }, { listed: ['.hidden'] }, { unlisted: [7] }]) {
     assert.equal((await api('POST', '/sync/start', { body: { files: [], ...extra } })).status, 400, JSON.stringify(extra));
   }
+});
+
+const entry = (p, data = 'x') => ({ path: p, size: Buffer.byteLength(data), sha256: createHash('sha256').update(data).digest('hex') });
+const alive = async () => (await fetch(base + '/healthz')).status === 200;
+
+test('a file name too long for the disk is refused at start', async () => {
+  const long = 'a'.repeat(253);
+  for (const p of [long, `site/${long}`, `${'b'.repeat(251)}/index.html`]) {
+    const r = await api('POST', '/sync/start', { body: { files: [entry(p)] } });
+    assert.equal(r.status, 400, p.slice(0, 12));
+  }
+  // A long path made of ordinary names is fine.
+  const deep = Array.from({ length: 8 }, (_, i) => `part-${i}-${'c'.repeat(100)}`).join('/');
+  const ok = await api('POST', '/sync/start', { body: { files: [entry(deep)] } });
+  assert.equal(ok.status, 200);
+  await api('POST', '/sync/abort', { body: { session: (await ok.json()).session } });
+  assert.ok(await alive());
+});
+
+test('a path that is both a file and a folder is refused at start', async () => {
+  for (const files of [[entry('a'), entry('a/b')], [entry('site/x/y'), entry('site/x')]]) {
+    assert.equal((await api('POST', '/sync/start', { body: { files } })).status, 400);
+  }
+  assert.ok(await alive());
+});
+
+test('an upload that cannot be stored fails that request and nothing else', async () => {
+  const start = await api('POST', '/sync/start', { body: { files: [entry('gone/file.txt', 'hello')] } });
+  const { session } = await start.json();
+  // The session is aborted (its staging folder removed) while the upload is still arriving.
+  const u = new URL(base);
+  const http = await import('node:http');
+  const result = await new Promise((resolve) => {
+    const req = http.request({ host: u.hostname, port: u.port, method: 'PUT', path: `/sync/file?session=${session}&path=${encodeURIComponent('gone/file.txt')}`,
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-length': 5 } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    req.on('error', () => resolve('closed'));
+    req.write('he');
+    setTimeout(async () => {
+      await api('POST', '/sync/abort', { body: { session } });
+      req.end('llo');
+    }, 150);
+  });
+  assert.notEqual(result, 200);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(await alive(), 'the receiver exited');
+  assert.equal((await fullSync([{ path: 'plain/index.html', data: 'p' }])).ok, true);
+});
+
+test('an access file too large to be a policy is refused at start', async () => {
+  const big = { path: 'draft/access.json', size: 70_000, sha256: 'a'.repeat(64) };
+  assert.equal((await api('POST', '/sync/start', { body: { files: [entry('draft/index.html'), big] } })).status, 400);
+  // The same name deeper in a docklet is an ordinary file.
+  const deep = await api('POST', '/sync/start', { body: { files: [{ ...big, path: 'draft/data/access.json' }] } });
+  assert.equal(deep.status, 200);
+  await api('POST', '/sync/abort', { body: { session: (await deep.json()).session } });
+});
+
+test('slug lists are bounded, and search lists take real slugs', async () => {
+  const many = Array.from({ length: 1001 }, (_, i) => `s${i}`);
+  for (const extra of [{ unlisted: many }, { listed: many }, { public: many }, { listed: ['My_Page'] }, { unlisted: ['UPPER'] }]) {
+    assert.equal((await api('POST', '/sync/start', { body: { files: [], ...extra } })).status, 400, Object.keys(extra)[0]);
+  }
+  const ok = await api('POST', '/sync/start', { body: { files: [entry('plain/index.html', 'p')], unlisted: many.slice(0, 1000) } });
+  assert.equal(ok.status, 200);
+  await api('POST', '/sync/abort', { body: { session: (await ok.json()).session } });
 });
 
 test('healthz advertises access support', async () => {
