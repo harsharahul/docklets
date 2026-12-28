@@ -166,10 +166,14 @@ http://:8080 {
 		X-Content-Type-Options nosniff
 		X-Frame-Options SAMEORIGIN
 		Referrer-Policy strict-origin-when-cross-origin
-		# A service worker controls the folder its script is served from. No
-		# app may widen that: every docklet on a host shares one origin.
-		-Service-Worker-Allowed
 	}
+
+	# A service worker controls the folder its script is served from. No app
+	# may widen that: every docklet on a host shares one origin. This is a
+	# directive of its own on purpose: removing a header is applied as the
+	# response is written, and inside the block above it would delay those
+	# three as well, taking them off error pages.
+	header -Service-Worker-Allowed
 
 	# A missing path answers with something readable instead of a blank
 	# page. Drop your own 404.html in the asset root to replace it; the

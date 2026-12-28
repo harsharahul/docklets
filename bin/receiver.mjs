@@ -460,6 +460,10 @@ function handleFinish(ctx, body) {
   if (!s || body?.session !== s.id) return { code: 404, body: { error: 'unknown session' } };
   const missing = [...s.need].filter((p) => !s.received.has(p));
   if (missing.length) return { code: 409, body: { error: 'missing files', missing: missing.slice(0, 20) } };
+  // Checked at start, and again now that the files are about to move: a
+  // folder that became a link meanwhile would carry them out of the tree.
+  const linked = [...s.received].find((p) => throughLink(ctx.root, p));
+  if (linked) return { code: 409, body: { error: `path goes through a link: ${JSON.stringify(linked.slice(0, 60))}` } };
 
   fs.writeFileSync(ctx.lock, s.id);
   try {
@@ -515,15 +519,25 @@ function handlePurge(ctx) {
   if (fs.existsSync(ctx.root)) {
     removed = liveFiles(ctx).length;
     // Out of the served tree in one step, then deleted: no request meets a
-    // folder half gone.
+    // folder half gone. If it cannot be moved it is deleted where it is.
     const aside = path.join(ROOT, `${PURGED}${ctx.name}-${randomBytes(6).toString('hex')}`);
-    try { fs.renameSync(ctx.root, aside); } catch {}
-    fs.rmSync(aside, { recursive: true, force: true });
-    fs.rmSync(ctx.root, { recursive: true, force: true });
+    try { fs.renameSync(ctx.root, aside); } catch { fs.rmSync(ctx.root, { recursive: true, force: true }); }
   }
   ctx.prepared = false;
+  // Whatever a purge of this tenant set aside is deleted now: this one's,
+  // and any an earlier one could not finish. A folder that still resists
+  // stays out of service; the next purge and the next start try it again.
+  let leftover = false;
+  const mine = new RegExp(`^\\.purged-${ctx.name}-[0-9a-f]{12}$`);
+  for (const e of fs.readdirSync(ROOT)) {
+    if (!mine.test(e)) continue;
+    try { fs.rmSync(path.join(ROOT, e), { recursive: true, force: true }); } catch (err) {
+      leftover = true;
+      log(`${ctx.name}: purged folder ${e} could not be deleted yet (${err.code || err.message})`);
+    }
+  }
   log(`${ctx.name}: purged (${removed} files)`);
-  return { ok: true, removed };
+  return { ok: true, removed, ...(leftover ? { leftover: true } : {}) };
 }
 
 /** Cell mode: the tenant folders on disk, for the control plane's sweep. */

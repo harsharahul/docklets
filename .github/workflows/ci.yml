@@ -82,6 +82,9 @@ jobs:
           curl -sI http://127.0.0.1:8081/no-such-path-xyz | grep -qi "content-type: text/html" || {
             echo "::error::not-found page is not served as HTML"; exit 1
           }
+          curl -sI http://127.0.0.1:8081/no-such-path-xyz | grep -qi "x-content-type-options: nosniff" || {
+            echo "::error::the not-found page lost the gateway's security headers"; exit 1
+          }
           printf '<h1>own page</h1>' > "$TESTROOT/404.html"
           curl -s http://127.0.0.1:8081/still-nothing | grep -q "own page" || {
             echo "::error::asset-root 404.html did not override the built-in page"; exit 1

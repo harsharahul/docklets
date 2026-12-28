@@ -194,3 +194,27 @@ test('a purge leaves nothing beside the tenant folders', async () => {
   assert.deepEqual(fs.readdirSync(root).filter((e) => e.startsWith('.purged-')), []);
   assert.equal(fs.existsSync(path.join(root, 'bravo')), false);
 });
+
+test('a purge that cannot delete everything still takes the folder out of service, and the next purge finishes it', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('root deletes what it likes');
+  const data = 'x';
+  const start = await api('POST', '/sync/start', { tenant: 'bravo', token: TOK.bravo,
+    body: { files: [{ path: 'locked/index.html', size: 1, sha256: createHash('sha256').update(data).digest('hex') }] } });
+  const { session } = await start.json();
+  await api('PUT', `/sync/file?session=${session}&path=locked%2Findex.html`, { tenant: 'bravo', token: TOK.bravo, raw: data });
+  await api('POST', '/sync/finish', { tenant: 'bravo', token: TOK.bravo, body: { session } });
+  fs.chmodSync(path.join(root, 'bravo', 'locked'), 0o555);
+  const left = () => fs.readdirSync(root).filter((e) => e.startsWith('.purged-bravo-'));
+  try {
+    const r = await api('POST', '/sync/purge', { tenant: 'bravo', token: TOK.bravo });
+    assert.equal(r.status, 200);
+    assert.equal(fs.existsSync(path.join(root, 'bravo', 'locked', 'index.html')), false, 'the folder is still served');
+    assert.equal(left().length, 1);
+    // The tenant's folder works again at once.
+    assert.equal((await api('GET', '/sync/manifest', { tenant: 'bravo', token: TOK.bravo })).status, 200);
+  } finally {
+    for (const e of left()) fs.chmodSync(path.join(root, e, 'locked'), 0o755);
+  }
+  assert.equal((await api('POST', '/sync/purge', { tenant: 'bravo', token: TOK.bravo })).status, 200);
+  assert.deepEqual(left(), []);
+});

@@ -527,3 +527,25 @@ test('removing a private docklet takes its access.json last', async () => {
     await fullSync([]);
   }
 });
+
+test('a folder that became a link during a session stops the finish before anything moves', async () => {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-outside-'));
+  const files = [{ path: 'late/a.txt', data: 'a' }, { path: 'other/b.txt', data: 'b' }];
+  const start = await api('POST', '/sync/start', { body: { files: files.map((f) => ({ path: f.path, size: 1, sha256: sha(f.data) })) } });
+  assert.equal(start.status, 200);
+  const { session } = await start.json();
+  for (const f of files) await api('PUT', `/sync/file?session=${session}&path=${encodeURIComponent(f.path)}`, { raw: f.data });
+  fs.symlinkSync(outside, path.join(root, 'late'));
+  try {
+    const fin = await api('POST', '/sync/finish', { body: { session } });
+    assert.equal(fin.status, 409);
+    assert.match((await fin.json()).error, /link/);
+    assert.deepEqual(fs.readdirSync(outside), [], 'a file was written through the link');
+    assert.equal(fs.existsSync(path.join(root, 'other', 'b.txt')), false, 'part of the session went live');
+  } finally {
+    try { fs.unlinkSync(path.join(root, 'late')); } catch {}
+    await api('POST', '/sync/abort', { body: { session } });
+    fs.rmSync(outside, { recursive: true, force: true });
+    await fullSync([]);
+  }
+});
