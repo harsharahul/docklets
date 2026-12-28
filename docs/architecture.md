@@ -132,5 +132,5 @@ With `DOCKLETS_ADMIN_PORT` set, the deployer also serves a local admin plane
 `GET /api/status` (rich view: runtime, port, hash, container status),
 `GET /api/logs/<slug>?tail=n` (capped at 500), and
 `POST /api/restart|pause|resume/<slug>`. Pause renames the manifest to
-`app.json.paused`; the converge loop removes the container and its route, and
-resume renames it back. The security design is documented in SECURITY.md.
+`app.json.paused`; the converge loop removes the container and its route, the
+gateway answers 404 for the slug while it is paused, and resume renames it back. The security design is documented in SECURITY.md.

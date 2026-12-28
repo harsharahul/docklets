@@ -140,7 +140,7 @@ jobs:
           printf '{ "runtime": "node", "entry": "server.js", "port": 3000 }\n' > "$TESTROOT/echo/app.json"
           cat > "$TESTROOT/echo/server.js" <<'JS'
           require('node:http').createServer((req, res) => {
-            res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'public, max-age=600' });
+            res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'public, max-age=600', 'service-worker-allowed': '/' });
             res.end(`echo saw authorization=${req.headers.authorization ? 'present' : 'absent'} path=${req.url}`);
           }).listen(Number(process.env.PORT));
           JS
@@ -187,6 +187,7 @@ jobs:
           [ "$(curl -s -H "Authorization: Bearer $ELINK" -D "$RUNNER_TEMP/h2" "$B/echo/x")" = "echo saw authorization=absent path=/x" ] \
             || fail "bearer link did not open the app, or reached it"
           grep -qi '^cache-control: private' "$RUNNER_TEMP/h2" || fail "app's public cache header not overridden"
+          if grep -qi '^service-worker-allowed' "$RUNNER_TEMP/h2"; then fail "an app widened its service worker scope"; fi
           [ "$(code -H "Authorization: Bearer $ELINK" "$B/echo/access.json")" = 404 ] || fail "an app could serve its access.json"
           [ "$(code -H 'Authorization: Bearer app-own-token' -H 'Accept: application/json' "$B/echo/x")" = 401 ] || fail "non-link bearer opened a private app"
           [ "$(curl -s -H "Authorization: BEARER $ELINK" "$B/echo/y")" = "echo saw authorization=absent path=/y" ] || fail "upper-case BEARER token reached the app"
@@ -200,6 +201,13 @@ jobs:
           mkdir -p "$TESTROOT/My Notes" && echo NOTES > "$TESTROOT/My Notes/index.html"
           [ "$(curl -s "$B/My%20Notes/")" = "NOTES" ] || fail "a static folder with a capitalized name stopped serving"
           rm -rf "$TESTROOT/My Notes"
+          # a paused app serves nothing, its program files included
+          mkdir -p "$TESTROOT/parked" && echo SOURCE > "$TESTROOT/parked/server.js" && echo PAGE > "$TESTROOT/parked/index.html"
+          printf '{ "runtime": "node", "entry": "server.js", "port": 3000 }\n' > "$TESTROOT/parked/app.json.paused"
+          for p in /parked/ /parked/server.js /parked/app.json.paused; do
+            [ "$(code "$B$p")" = 404 ] || fail "a paused app served $p"
+          done
+          rm -rf "$TESTROOT/parked"
           [ "$(code -H 'Connection: Upgrade' -H 'Upgrade: websocket' "$B/hello-static/")" = 200 ] || fail "upgrade headers break the check"
           if curl -s -D - -o /dev/null "$B/hello-static/" | grep -qi '^cache-control: private'; then fail "public slug marked private"; fi
           # apps never reach the access service; the policy file's mode never matters to the decision

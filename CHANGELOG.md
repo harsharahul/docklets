@@ -38,6 +38,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The sync receiver refuses names the disk cannot store and paths that are
   both a file and a folder, and an upload that cannot be stored fails that
   request only. Slug lists in a sync session hold at most 1000 names.
+- A sync applies a slug's access file before the slug's other files and
+  removes it after them, so a private docklet stays closed throughout a
+  sync, including one that stops part way. A purged tenant folder leaves
+  the served tree in one step.
+- The sync receiver neither reads nor writes through a folder that is a
+  symbolic link, and a link in the folder no longer fails the sync that
+  removes it.
+- A paused app serves nothing until it is resumed, and the gateway removes
+  `Service-Worker-Allowed` from every response.
+- Every access cookie sent for a slug is tried, so a stale or foreign one
+  cannot hide a valid one. In a cell, one tenant holds at most half of the
+  password-check slots.
 - An access file over 64 KiB keeps its slug closed and is refused by a
   sync.
 
